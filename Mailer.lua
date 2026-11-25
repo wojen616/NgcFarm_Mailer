@@ -7,7 +7,7 @@ local _, ns = ...
 --    the mail events); it never sends
 --  * Ignored: its own tab here and on the module page (same data); Restore brings an item back
 -- Banker and ignored items are kept per character in NgcFarmDB.modules.mailer.chars["Name-Realm"].
-local Mailer = {VERSION = '0.3.0'}
+local Mailer = {VERSION = '0.3.1'}
 ns.Mailer = Mailer
 _G.NgcFarmMailer = Mailer
 
@@ -760,7 +760,12 @@ function Mailer.MailboxTab()
     b.bg = bg
     try(b, 'SetNormalTexture', ICON)
     try(b, 'SetHighlightTexture', 'Interface\\Buttons\\ButtonHilight-Square', 'ADD')
-    try(b, 'SetCheckedTexture', 'Interface\\Buttons\\CheckButtonHilight', 'ADD')
+    -- SetCheckedTexture has no blend-mode argument: without ADD the glow's black centre hides the icon.
+    try(b, 'SetCheckedTexture', 'Interface\\Buttons\\CheckButtonHilight')
+    local checked = try(b, 'GetCheckedTexture')
+    if checked then try(checked, 'SetBlendMode', 'ADD'); try(checked, 'SetDrawLayer', 'OVERLAY') end
+    local normal = try(b, 'GetNormalTexture')
+    if normal then try(normal, 'SetDrawLayer', 'ARTWORK') end
     try(b, 'RegisterForClicks', 'LeftButtonUp', 'RightButtonUp')
     b:SetScript('OnClick', function(self, mouse)
         if mouse == 'RightButton' then

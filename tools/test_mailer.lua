@@ -16,6 +16,9 @@ function F:SetText(t) self.text = t end
 function F:GetText() return self.text end
 function F:SetTexture(t) self.texture = t end
 function F:SetNormalTexture(t) self.normal = t end
+function F:SetCheckedTexture(t) self.checkedTex = CreateFrame('Texture', nil, self); self.checkedTex.texture = t end
+function F:GetCheckedTexture() return self.checkedTex end
+function F:SetBlendMode(m) self.blend = m end
 function F:SetChecked(v) self.checked = v end
 function F:GetChecked() return self.checked end
 function F:SetEnabled(v) self.enabledFlag = v end
@@ -203,6 +206,7 @@ check('mailbox tab: once, toggles the frame; frame takes the mailbox size and si
     local tab = NgcFarmMailerTab
     assert(tab and tab.parent == MailFrame and tab.point[3] == 'TOPRIGHT')
     assert(tab.normal == 'Interface\\AddOns\\NgcFarm_Mailer\\mailer')
+    assert(tab.checkedTex and tab.checkedTex.blend == 'ADD', 'checked glow is additive, the icon stays visible')
     assert(not M.frame or not M.frame:IsShown(), 'closed until clicked')
     tab.scripts.OnClick(tab, 'LeftButton')
     local f = NgcFarmMailerFrame

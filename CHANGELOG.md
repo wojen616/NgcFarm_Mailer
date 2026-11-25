@@ -1,5 +1,9 @@
 # NgcFarm Mailer changelog
 
+## 0.3.1 (2026-11-25)
+- Mailbox tab: the icon stays visible while the Mailer frame is open (the checked glow was drawn
+  opaque over it).
+
 ## 0.3.0 (2026-11-25)
 - Banker and ignored items per character (0.2.0 data moves to the first character); banker as
   `Name` or `Name-Realm`, checked, with a message for a bad name.
