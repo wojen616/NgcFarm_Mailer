@@ -16,7 +16,10 @@ def main():
         z.write(ROOT / f'{NAME}.toc', f'{NAME}/{NAME}.toc')
         for name in files:
             z.write(ROOT / name, f'{NAME}/{name}')
-    print(f'{out.relative_to(ROOT)}: {len(files)} Lua files')
+        textures = sorted(p.name for p in ROOT.glob('*.tga'))
+        for name in textures:
+            z.write(ROOT / name, f'{NAME}/{name}')
+    print(f'{out.relative_to(ROOT)}: {len(files)} Lua files, {len(textures)} textures')
 
 
 if __name__ == '__main__':
