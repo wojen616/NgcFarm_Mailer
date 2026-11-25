@@ -1,5 +1,17 @@
 # NgcFarm Mailer changelog
 
+## 0.4.0 (2026-11-25)
+- Fill the next mail after a send: when stacks are left, Fill Mail runs again after you send a
+  Mailer mail (option on the module page, on by default). It still never sends.
+- Take All (on the banker): items and gold from mail whose subject starts with "NgcFarm", one take
+  per confirmation (inbox / bag / money events); COD mail is never touched; stops on full bags, a
+  closed mailbox or no answer.
+- Values: NgcFarm value per item row (and in the tooltip), the total under the list, sort by value
+  (default; Fill Mail takes the most valuable first) or by name.
+- Module page: Items tab (the bag list, values and red x away from a mailbox) and History tab
+  (today / 7 days / all, one row per day: mails, stacks, value incl. gold), from every mail sent
+  to the banker, all characters (last 1000 kept).
+
 ## 0.3.3 (2026-11-25)
 - The Fill Mail summary shows the mail value: every attachment priced the way NgcFarm prices
   items (needs NgcFarm with NgcFarmAPI.ItemValue); items without a price are counted.

@@ -6,8 +6,10 @@ local _, ns = ...
 --  * Fill Mail: Send Mail tab, banker as recipient, stacks attached one at a time (confirmed by
 --    the mail events); it never sends
 --  * Ignored: its own tab here and on the module page (same data); Restore brings an item back
+--  * after you send a Mailer mail, the next one is filled (option); Take All on the banker
+--  * values per item (NgcFarm prices), a history of what went to the banker
 -- Banker and ignored items are kept per character in NgcFarmDB.modules.mailer.chars["Name-Realm"].
-local Mailer = {VERSION = '0.3.3'}
+local Mailer = {VERSION = '0.4.0'}
 ns.Mailer = Mailer
 _G.NgcFarmMailer = Mailer
 
@@ -32,6 +34,16 @@ local function theme() return ui().THEME or DEFAULT_THEME end
 local function gold() return ui().GOLD or theme().accent or DEFAULT_THEME.accent end
 local function trim(s) return type(s) == 'string' and (s:gsub('^%s+', ''):gsub('%s+$', '')) or '' end
 local function plural(n, word) return ('%d %s%s'):format(n, word, n == 1 and '' or 's') end
+-- Short money for list rows: "12g 34s", "5s 20c", "80c".
+local function shortMoney(c)
+    if type(c) ~= 'number' then return '|cff8f8f94—|r' end
+    c = math.floor(c + .5)
+    local g, s, cc = math.floor(c / 10000), math.floor(c / 100) % 100, c % 100
+    if g > 0 then return ('%d|cffffd700g|r %d|cffc7c7cfs|r'):format(g, s) end
+    if s > 0 then return ('%d|cffc7c7cfs|r %d|cffeda55fc|r'):format(s, cc) end
+    return ('%d|cffeda55fc|r'):format(cc)
+end
+Mailer.ShortMoney = shortMoney
 
 local function skin(f, bg, edge)
     if ui().skin then return ui().skin(f, bg, edge) end
@@ -93,6 +105,15 @@ local function db()
     return c, m
 end
 Mailer.DB = db
+
+function Mailer.HasValues() return API and type(API.ItemValue) == 'function' or false end
+function Mailer.SortMode() return moduleDB().sort == 'name' and 'name' or 'value' end
+function Mailer.ToggleSort()
+    moduleDB().sort = Mailer.SortMode() == 'value' and 'name' or 'value'
+    Mailer.RefreshAll()
+end
+function Mailer.RefillOn() return moduleDB().refill ~= false end
+local function money(c) return API and API.Money and API.Money(c) or (tostring(c) .. 'c') end
 
 -- Character names: "Name" (this realm) or "Name-Realm". Realm spaces are dropped, like the game does.
 function Mailer.ParseName(text)
@@ -257,12 +278,29 @@ function Mailer.Scan()
             end
         end
     end
-    for _, e in ipairs(order) do e.name = nameOf(e.id, e.link) end
+    local values, total, unpriced = Mailer.HasValues(), 0, 0
+    for _, e in ipairs(order) do
+        e.name = nameOf(e.id, e.link)
+        if values then
+            local v = API.ItemValue(e.id, e.count)
+            e.value = type(v) == 'number' and v or nil
+            if e.value then total = total + e.value else unpriced = unpriced + 1 end
+        end
+    end
+    local byValue = values and Mailer.SortMode() == 'value'
     table.sort(order, function(a, b)
-        if (a.quality or 1) ~= (b.quality or 1) then return (a.quality or 1) > (b.quality or 1) end
+        if byValue and (a.value or -1) ~= (b.value or -1) then return (a.value or -1) > (b.value or -1) end
         return a.name < b.name
     end)
-    return order, stacks, {locked = attached, loading = loading}
+    -- Fill Mail takes the stacks in list order (most valuable first when sorted by value).
+    local rank = {}
+    for i, e in ipairs(order) do rank[e.id] = i end
+    table.sort(stacks, function(a, b)
+        if rank[a.id] ~= rank[b.id] then return rank[a.id] < rank[b.id] end
+        if a.bag ~= b.bag then return a.bag < b.bag end
+        return a.slot < b.slot
+    end)
+    return order, stacks, {locked = attached, loading = loading, value = values and total or nil, unpriced = unpriced}
 end
 
 function Mailer.IgnoredList()
@@ -290,7 +328,7 @@ end
 -- one stack at a time into a free attachment slot and waits for the mail events to confirm it
 -- before the next one. Closing the mailbox stops it. It never sends.
 ---------------------------------------------------------------------------------------------
-local fill
+local fill, take                         -- the running Fill Mail / Take All, if any
 local function freeAttachSlot()
     for i = 1, ATTACHMENTS_MAX_SEND or 12 do
         if not (GetSendMailItem and GetSendMailItem(i)) then return i end
@@ -388,6 +426,7 @@ end
 
 function Mailer.Fill()
     if fill then return false, 'Fill Mail is still attaching items.' end
+    if take then return false, 'Take All is still running.' end
     local banker = Mailer.Banker()
     if not banker then return false, 'No banker set. Enter one in NgcFarm → Modules → Mailer.' end
     if not Mailer.mailboxOpen then return false, 'Open a mailbox first.' end
@@ -431,7 +470,11 @@ function Mailer.FinishFill(reason)
         msg = ('Attached %s for |cff%s%s|r.%s Check the mail and press Send.'):format(plural(s.added, 'stack'), GOLD_HEX, s.banker, valueText())
     end
     local left = #s.queue
-    if not reason and left > 0 then msg = msg .. (' %d more: send, then Fill Mail again.'):format(left) end
+    Mailer.refillPending = not reason and left > 0 and s.added > 0
+    if not reason and left > 0 then
+        msg = msg .. (Mailer.RefillOn() and (' %d more go in the next mail after you send this one.'):format(left)
+            or (' %d more: send, then Fill Mail again.'):format(left))
+    end
     if s.failed > 0 then msg = msg .. (' %s could not be attached.'):format(plural(s.failed, 'stack')) end
     say(msg)
 end
@@ -483,8 +526,177 @@ function Mailer.Confirm(timeout)
 end
 
 ---------------------------------------------------------------------------------------------
--- A scrolling list of item rows (manual rows, mouse wheel). mode 'items' (red x = ignore) or
--- 'ignored' (Restore).
+-- Take All (on the banker): items and gold from mail whose subject starts with "NgcFarm", one
+-- take at a time, each confirmed by the inbox / bag / money events. COD mail is never touched.
+---------------------------------------------------------------------------------------------
+local function isNgcSubject(s) return type(s) == 'string' and s:find('^NgcFarm') ~= nil end
+local function header(i)
+    local _, _, sender, subject, m, cod, _, count = GetInboxHeaderInfo(i)
+    return sender, subject, tonumber(m) or 0, tonumber(cod) or 0, tonumber(count) or 0
+end
+local function takeable(subject, m, cod, count) return isNgcSubject(subject) and cod == 0 and (m > 0 or count > 0) end
+-- NgcFarm mails with something to take, and the gold / attachments in them.
+local function inboxTotals()
+    if not (GetInboxNumItems and GetInboxHeaderInfo) then return 0, 0, 0 end
+    local mails, gold, items = 0, 0, 0
+    for i = 1, GetInboxNumItems() or 0 do
+        local _, subject, m, cod, count = header(i)
+        if takeable(subject, m, cod, count) then mails, gold, items = mails + 1, gold + m, items + count end
+    end
+    return mails, gold, items
+end
+function Mailer.InboxCount() return (inboxTotals()) end
+function Mailer.Taking() return take ~= nil end
+
+-- Free slots in general bags (profession bags only take their own kind of goods).
+local function freeBagSlots()
+    local free = C_Container and C_Container.GetContainerNumFreeSlots or GetContainerNumFreeSlots
+    if not free then return 99 end
+    local n = 0
+    for _, bag in ipairs(Mailer.Bags()) do
+        local slots, family = free(bag)
+        if (family or 0) == 0 then n = n + (slots or 0) end
+    end
+    return n
+end
+
+function Mailer.TakeAll()
+    if take then return false, 'Take All is still running.' end
+    if fill then return false, 'Fill Mail is still attaching items.' end
+    if not Mailer.mailboxOpen then return false, 'Open a mailbox first.' end
+    if cursorBusy() then return false, 'Put down the item on your cursor first.' end
+    if Mailer.InboxCount() == 0 then return true, 'No NgcFarm mail with items or gold.' end
+    take = {items = 0, gold = 0, tries = 0, token = 0}
+    Mailer.message = 'Taking NgcFarm mail…'
+    Mailer.TakeStep()
+    return true, nil, 'started'
+end
+
+function Mailer.FinishTake(reason)
+    local t = take
+    if not t then return end
+    take = nil
+    local got = {}
+    if t.items > 0 then got[#got + 1] = plural(t.items, 'stack') end
+    if t.gold > 0 then got[#got + 1] = money(t.gold) end
+    local msg = #got > 0 and ('Took %s from NgcFarm mail.'):format(table.concat(got, ' and ')) or 'Nothing taken.'
+    if reason == 'closed' then msg = 'Take All stopped: the mailbox was closed. ' .. msg
+    elseif reason == 'full' then msg = msg .. ' Your bags are full.'
+    elseif reason == 'stuck' then msg = msg .. ' The mailbox did not answer; try again.' end
+    local left = Mailer.InboxCount()
+    if reason ~= 'closed' and left > 0 then msg = msg .. (' %s left.'):format(plural(left, 'NgcFarm mail')) end
+    say(msg)
+end
+
+function Mailer.TakeStep()
+    local t = take
+    if not t then return end
+    t.wait = nil
+    if not Mailer.mailboxOpen then return Mailer.FinishTake('closed') end
+    if t.tries >= 3 then return Mailer.FinishTake('stuck') end
+    -- From the last mail down: an emptied mail disappears without moving the ones before it.
+    for i = GetInboxNumItems() or 0, 1, -1 do
+        local _, subject, m, cod, count = header(i)
+        if takeable(subject, m, cod, count) then
+            local _, gold, items = inboxTotals()
+            local function arm()
+                t.token = t.token + 1
+                local token = t.token
+                t.wait = {gold = gold, items = items}
+                after(ATTACH_TIMEOUT, function()
+                    if take == t and t.wait and t.token == token then Mailer.TakeConfirm(true) end
+                end)
+            end
+            if m > 0 then arm(); TakeInboxMoney(i); return end
+            if freeBagSlots() == 0 then return Mailer.FinishTake('full') end
+            for a = 1, ATTACHMENTS_MAX_RECEIVE or 16 do
+                if GetInboxItem(i, a) then arm(); TakeInboxItem(i, a); return end
+            end
+        end
+    end
+    Mailer.FinishTake()
+end
+
+-- Called on inbox / bag / money events (and once on timeout): the next take once the inbox
+-- holds less gold or fewer attachments than before.
+function Mailer.TakeConfirm(timeout)
+    local t = take
+    if not (t and t.wait) then return end
+    local _, gold, items = inboxTotals()
+    if gold < t.wait.gold or items < t.wait.items then
+        t.gold = t.gold + math.max(0, t.wait.gold - gold)
+        t.items = t.items + math.max(0, t.wait.items - items)
+        t.tries = 0
+        Mailer.TakeStep()
+    elseif timeout then
+        t.tries = t.tries + 1
+        Mailer.TakeStep()
+    end
+end
+
+---------------------------------------------------------------------------------------------
+-- History: every mail sent to this character's banker (all characters, account-wide), newest
+-- last, the last 1000 kept. Recorded from SendMail and committed on MAIL_SEND_SUCCESS.
+---------------------------------------------------------------------------------------------
+local HISTORY_MAX = 1000
+local sending
+function Mailer.SnapshotSend(to)
+    sending = nil
+    local banker = Mailer.Banker()
+    if not (banker and Mailer.SameCharacter(trim(to), banker)) then return end
+    local items, stacks = {}, 0
+    for i = 1, ATTACHMENTS_MAX_SEND or 12 do
+        local id, count = attachment(i)
+        if count then
+            stacks = stacks + 1
+            if id then items[id] = (items[id] or 0) + count end
+        end
+    end
+    local value, missing = Mailer.MailValue()
+    sending = {to = banker, stacks = stacks, items = items, value = value or 0, missing = missing or 0, gold = draftMoney()}
+end
+function Mailer.RecordSent()
+    local s = sending
+    sending = nil
+    if not s then return end
+    local m = moduleDB()
+    if type(m.history) ~= 'table' then m.history = {} end
+    s.t = time and time() or 0
+    local name = UnitName and UnitName('player')
+    s.from = name and (name .. '-' .. realm()) or nil
+    m.history[#m.history + 1] = s
+    while #m.history > HISTORY_MAX do table.remove(m.history, 1) end
+end
+local function fmtDate(fmt, t)
+    local f = date or (os and os.date)
+    return f and f(fmt, t) or ''
+end
+-- Days with mail, newest first: {key, label, mails, stacks, value, gold}; and today / 7 days / all.
+function Mailer.HistorySummary()
+    local m, now = moduleDB(), time and time() or 0
+    local days, byKey = {}, {}
+    local today, week, all = {mails = 0, value = 0}, {mails = 0, value = 0}, {mails = 0, value = 0}
+    local todayKey = fmtDate('%Y-%m-%d', now)
+    for _, e in ipairs(type(m.history) == 'table' and m.history or {}) do
+        local key = fmtDate('%Y-%m-%d', e.t or 0)
+        local d = byKey[key]
+        if not d then
+            d = {key = key, label = fmtDate('%d.%m.%Y', e.t or 0), mails = 0, stacks = 0, value = 0, gold = 0}
+            byKey[key] = d; days[#days + 1] = d
+        end
+        local v = (e.value or 0) + (e.gold or 0)
+        d.mails, d.stacks, d.value, d.gold = d.mails + 1, d.stacks + (e.stacks or 0), d.value + (e.value or 0), d.gold + (e.gold or 0)
+        all.mails, all.value = all.mails + 1, all.value + v
+        if (e.t or 0) >= now - 7 * 86400 then week.mails, week.value = week.mails + 1, week.value + v end
+        if key == todayKey then today.mails, today.value = today.mails + 1, today.value + v end
+    end
+    table.sort(days, function(a, b) return a.key > b.key end)
+    return days, {today = today, week = week, all = all}
+end
+
+---------------------------------------------------------------------------------------------
+-- A scrolling list of item rows (manual rows, mouse wheel). mode 'items' (count, value, red x
+-- = ignore) or 'ignored' (Restore).
 ---------------------------------------------------------------------------------------------
 local function newRow(L, i)
     local T = theme()
@@ -497,8 +709,9 @@ local function newRow(L, i)
     r.icon = r:CreateTexture(nil, 'ARTWORK'); r.icon:SetSize(18, 18); place(r.icon, 'LEFT', 4, 0)
     try(r.icon, 'SetTexCoord', .07, .93, .07, .93)
     r.name = label(r, '', 28, -5, 100, 12); try(r.name, 'SetWordWrap', false); try(r.name, 'SetHeight', 14)
-    r.count = label(r, '', 0, -5, 54, 12); try(r.count, 'SetJustifyH', 'RIGHT')
+    r.count = label(r, '', 0, -5, 44, 12); try(r.count, 'SetJustifyH', 'RIGHT')
     try(r.count, 'SetTextColor', T.dim[1], T.dim[2], T.dim[3])
+    r.value = label(r, '', 0, -5, 72, 12); try(r.value, 'SetJustifyH', 'RIGHT')
     local act = CreateFrame('Button', nil, r)
     act:SetSize(18, 18); place(act, 'RIGHT', r, 'RIGHT', -2, 0)
     act.text = label(act, '', 0, 0, 18, 12); place(act.text, 'CENTER', act, 'CENTER', 0, 0)
@@ -526,6 +739,9 @@ local function newRow(L, i)
         if not (e and GameTooltip) then return end
         GameTooltip:SetOwner(self, 'ANCHOR_RIGHT')
         GameTooltip:SetHyperlink(e.link or ('item:' .. e.id))
+        if L.mode == 'items' and Mailer.HasValues() then
+            GameTooltip:AddLine(('NgcFarm value (x%d): %s'):format(e.count or 1, e.value and money(e.value) or 'no price'), .85, .63, .42)
+        end
         GameTooltip:Show()
     end)
     r:SetScript('OnLeave', function() if GameTooltip then GameTooltip:Hide() end end)
@@ -534,13 +750,17 @@ local function newRow(L, i)
 end
 
 local function layoutRow(r, w, mode)
-    local actW = mode == 'items' and 18 or 60
+    local items = mode == 'items'
+    local actW = items and 18 or 60
     r:SetSize(w - 8, ROW)
     r.action:SetWidth(actW); try(r.action.text, 'SetWidth', actW)
-    r.action.text:SetText(mode == 'items' and '|cffff3b3bx|r' or ('|cff%sRestore|r'):format(GREEN_HEX))
-    local countX = w - 8 - actW - 8 - 54
-    try(r.name, 'SetWidth', math.max(40, countX - 32))
-    place(r.count, 'TOPLEFT', countX, -5)
+    r.action.text:SetText(items and '|cffff3b3bx|r' or ('|cff%sRestore|r'):format(GREEN_HEX))
+    local right = w - 8 - actW - 6
+    local valueW = items and Mailer.HasValues() and 72 or 0
+    local countW = items and 44 or 0
+    place(r.value, 'TOPLEFT', right - valueW, -5); try(r.value, 'SetWidth', math.max(1, valueW))
+    place(r.count, 'TOPLEFT', right - valueW - countW, -5); try(r.count, 'SetWidth', math.max(1, countW))
+    try(r.name, 'SetWidth', math.max(40, right - valueW - countW - 32))
 end
 
 local function makeList(parent, x, y, w, h)
@@ -573,19 +793,22 @@ local function makeList(parent, x, y, w, h)
     end
     function L:Paint()
         if not self.visible then return end
-        if self.layoutMode ~= self.mode then
+        local layout = self.mode .. tostring(Mailer.HasValues())
+        if self.layoutMode ~= layout then
             for i = 1, self.visible do layoutRow(self.rows[i], self.w, self.mode) end
-            self.layoutMode = self.mode
+            self.layoutMode = layout
         end
         local total = #self.data
         self.offset = math.max(0, math.min(self.offset, total - self.visible))
+        local items, values = self.mode == 'items', Mailer.HasValues()
         for i = 1, self.visible do
             local r, e = self.rows[i], self.data[self.offset + i]
             r.data = e
             if e then
                 try(r.icon, 'SetTexture', e.icon or itemIcon(e.id) or 'Interface\\Icons\\INV_Misc_QuestionMark')
                 r.name:SetText(e.link and e.link:gsub('[%[%]]', '') or e.name)
-                r.count:SetText(self.mode == 'items' and ('x' .. (e.count or 1)) or '')
+                r.count:SetText(items and ('x' .. (e.count or 1)) or '')
+                r.value:SetText(items and values and shortMoney(e.value) or '')
                 r:Show()
             else
                 r:Hide()
@@ -611,6 +834,37 @@ local function paintTab(b, active)
     skin(b, active and T.card or T.control, active and {g[1], g[2], g[3], 1} or T.controlEdge)
     local fs = try(b, 'GetFontString')
     if fs then try(fs, 'SetTextColor', active and g[1] or T.text[1], active and g[2] or T.text[2], active and g[3] or T.text[3]) end
+end
+
+-- Small text button (Sort: value / name).
+local function textButton(parent, w, fn)
+    local b = CreateFrame('Button', nil, parent)
+    b:SetSize(w, 16)
+    b.text = label(b, '', 0, -2, w, 11); try(b.text, 'SetJustifyH', 'RIGHT')
+    try(b, 'SetHighlightTexture', WHITE)
+    local hl = try(b, 'GetHighlightTexture'); if hl then try(hl, 'SetVertexColor', 1, 1, 1, .06) end
+    b:SetScript('OnClick', fn)
+    b:SetScript('OnEnter', function(self)
+        if not GameTooltip then return end
+        GameTooltip:SetOwner(self, 'ANCHOR_RIGHT'); GameTooltip:SetText('Sort the list')
+        GameTooltip:AddLine('By value (most valuable first; Fill Mail takes them in this order) or by name.', 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    b:SetScript('OnLeave', function() if GameTooltip then GameTooltip:Hide() end end)
+    return b
+end
+local function totalText(info)
+    if not info.value then return '' end
+    local t = ('Total: %s'):format(money(info.value))
+    if info.unpriced > 0 then t = t .. (' |cff%s(%s without a price)|r'):format(DIM_HEX, plural(info.unpriced, 'item')) end
+    return t
+end
+local function paintSort(b)
+    if Mailer.HasValues() then
+        b.text:SetText(('|cff%sSort: %s|r'):format(DIM_HEX, Mailer.SortMode())); b:Show()
+    else
+        b:Hide()
+    end
 end
 
 ---------------------------------------------------------------------------------------------
@@ -644,6 +898,17 @@ function Mailer.MailboxFrame()
     f.accent = f:CreateTexture(nil, 'ARTWORK'); place(f.accent, 'TOPLEFT', 1, -40)
     try(f.accent, 'SetColorTexture', g[1], g[2], g[3], .9)
     f.to = label(f, '', 12, -54, 200, 13)
+    f.take = button(f, 'Take All', 0, -48, 104, function()
+        local _, msg = Mailer.TakeAll()
+        if msg then say(msg) else Mailer.RefreshFrame() end
+    end)
+    f.take:SetScript('OnEnter', function(self)
+        if not GameTooltip then return end
+        GameTooltip:SetOwner(self, 'ANCHOR_RIGHT'); GameTooltip:SetText('Take All')
+        GameTooltip:AddLine('Takes the items and gold from mail whose subject starts with "NgcFarm". COD mail is never touched.', 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    f.take:SetScript('OnLeave', function() if GameTooltip then GameTooltip:Hide() end end)
     f.fill = button(f, 'Fill Mail', 0, -48, 104, function()
         local _, msg = Mailer.Fill()
         if msg then say(msg) else Mailer.RefreshFrame() end
@@ -652,6 +917,8 @@ function Mailer.MailboxFrame()
     f.tabIgnored = button(f, 'Ignored', 112, -84, 120, function() Mailer.SetView('ignored') end)
     f.list = makeList(f, 10, -118, 300, 200)
     f.status = label(f, '', 12, -300, 200, 12); try(f.status, 'SetTextColor', T.dim[1], T.dim[2], T.dim[3])
+    f.total = label(f, '', 12, -320, 200, 12)
+    f.sort = textButton(f, 90, function() Mailer.ToggleSort() end)
     f.view = 'items'
     f:Hide()
     Mailer.frame = f
@@ -674,10 +941,13 @@ function Mailer.Layout()
     f.side = side
     f.accent:SetSize(w - 2, 2)
     try(f.title, 'SetWidth', w - 90)
-    try(f.to, 'SetWidth', w - 136)
+    try(f.to, 'SetWidth', w - 244)
+    place(f.take, 'TOPLEFT', w - 224, -48)
     place(f.fill, 'TOPLEFT', w - 116, -48)
-    f.list:Resize(w - 20, h - 118 - 40)
-    place(f.status, 'TOPLEFT', 12, -(h - 30)); try(f.status, 'SetWidth', w - 24)
+    f.list:Resize(w - 20, h - 118 - 66)
+    place(f.status, 'TOPLEFT', 12, -(h - 60)); try(f.status, 'SetWidth', w - 24)
+    place(f.total, 'TOPLEFT', 12, -(h - 24)); try(f.total, 'SetWidth', w - 120)
+    place(f.sort, 'TOPLEFT', w - 102, -(h - 24))
 end
 
 function Mailer.SetView(view)
@@ -711,9 +981,12 @@ function Mailer.RefreshFrame()
     local f = Mailer.frame
     if not (f and f:IsShown()) then return end
     local banker = Mailer.Banker()
-    f.to:SetText(banker and ('To: |cff%s%s|r'):format(GOLD_HEX, banker) or ('|cff%sNo banker: NgcFarm → Modules → Mailer|r'):format(DIM_HEX))
-    setEnabled(f.fill, banker and Mailer.mailboxOpen and not fill)
+    f.to:SetText(banker and ('To: |cff%s%s|r'):format(GOLD_HEX, banker) or ('|cff%sNo banker: NgcFarm → Modules|r'):format(DIM_HEX))
+    setEnabled(f.fill, banker and Mailer.mailboxOpen and not fill and not take)
     f.fill:SetText(fill and 'Filling…' or 'Fill Mail')
+    local inbox = Mailer.InboxCount()
+    setEnabled(f.take, Mailer.mailboxOpen and not fill and not take and inbox > 0)
+    f.take:SetText(take and 'Taking…' or (inbox > 0 and ('Take All (%d)'):format(inbox) or 'Take All'))
     local list, stacks, info = Mailer.Scan()
     local ignored = Mailer.IgnoredList()
     f.tabIgnored:SetText('Ignored (' .. #ignored .. ')')
@@ -727,18 +1000,27 @@ function Mailer.RefreshFrame()
     if info.locked > 0 then summary = summary .. (', %d in the mail'):format(info.locked) end
     if info.loading > 0 then summary = summary .. ', loading item data…' end
     f.status:SetText(Mailer.message or summary)
+    f.total:SetText(totalText(info))
+    paintSort(f.sort)
 end
 
 ---------------------------------------------------------------------------------------------
--- Module page in the NgcFarm main window: Mailer (banker) and Ignored sub-tabs.
+-- Module page in the NgcFarm main window: Mailer (settings), Items, Ignored and History.
+-- Items works anywhere (no mailbox needed): the same list, values and red x as at the mailbox.
 ---------------------------------------------------------------------------------------------
+local PAGE_VIEWS = {main = true, items = true, ignored = true, history = true}
+local HISTORY_ROWS = 16
+
 function Mailer.Build(page, api)
     local U = api.UI or {}
     local T, g = theme(), gold()
     local title = label(page, 'MAILER', 22, -20, 600, 14); title:SetTextColor(g[1], g[2], g[3])
     page.tabMain = button(page, 'Mailer', 22, -48, 110, function() Mailer.PageView('main') end)
-    page.tabIgnored = button(page, 'Ignored', 138, -48, 130, function() Mailer.PageView('ignored') end)
+    page.tabItems = button(page, 'Items', 138, -48, 110, function() Mailer.PageView('items') end)
+    page.tabIgnored = button(page, 'Ignored', 254, -48, 130, function() Mailer.PageView('ignored') end)
+    page.tabHistory = button(page, 'History', 390, -48, 110, function() Mailer.PageView('history') end)
 
+    -- Mailer: banker and options.
     local main = CreateFrame('Frame', nil, page)
     main:SetPoint('TOPLEFT', 0, -84); main:SetSize(980, 520)
     page.main = main
@@ -756,15 +1038,43 @@ function Mailer.Build(page, api)
     local hint = label(main, 'Name, or Name-Realm for another realm. Press Enter to save.', 256, -34, 640, 12)
     hint:SetTextColor(T.dim[1], T.dim[2], T.dim[3])
     page.status = label(main, '', 22, -70, 960, 13)
+    local opt = label(main, 'OPTIONS', 22, -104, 400, 12); opt:SetTextColor(g[1], g[2], g[3])
+    if U.toggle then
+        page.refill = U.toggle(main, 22, -126)
+        page.refill:SetScript('OnClick', function(self)
+            try(self, 'Paint')
+            moduleDB().refill = self:GetChecked() and true or false
+        end)
+    else
+        page.refill = CreateFrame('CheckButton', nil, main, 'UICheckButtonTemplate'); page.refill:SetPoint('TOPLEFT', 22, -122)
+        page.refill:SetScript('OnClick', function(self) moduleDB().refill = self:GetChecked() and true or false end)
+    end
+    label(main, 'Fill the next mail after you send one', 72, -128, 320, 13)
+    local refillNote = label(main, 'When more stacks are left, Fill Mail runs again right after a send. You still press Send.', 400, -129, 560, 12)
+    refillNote:SetTextColor(T.dim[1], T.dim[2], T.dim[3])
     page.help = label(main, table.concat({
         'At a mailbox, the NgcFarm tab on the right of the mail window opens the Mailer frame:',
-        '  • Items lists what in your bags (profession bags too) can be mailed; the red x ignores an item;',
-        '  • Fill Mail opens Send Mail, enters your banker and attaches stacks up to the attachment limit;',
+        '  • Items lists what in your bags (profession bags too) can be mailed, with NgcFarm values; the red x ignores an item;',
+        '  • Fill Mail opens Send Mail, enters your banker and attaches stacks up to the attachment limit, most valuable first;',
         '    it never sends: check the mail and press Send. It stops when the mail has another recipient, gold or COD;',
+        '  • Take All (on the banker) takes items and gold from mail with the NgcFarm subject; COD mail is never touched;',
         '  • Ignored lists the items Fill Mail leaves in your bags; Restore brings one back.',
-        'Right-click the tab to open this page. Banker and ignored items are saved per character.'}, '\n'), 22, -104, 960, 12)
+        'Right-click the tab to open this page. Banker and ignored items are saved per character.'}, '\n'), 22, -170, 960, 12)
     page.help:SetTextColor(T.dim[1], T.dim[2], T.dim[3])
 
+    -- Items: the bag list, also away from a mailbox.
+    local items = CreateFrame('Frame', nil, page)
+    items:SetPoint('TOPLEFT', 0, -84); items:SetSize(980, 520)
+    page.itemsView = items
+    page.itemsHint = label(items, 'What Fill Mail would send from your bags. Fill Mail itself works at a mailbox.', 22, -8, 620, 12)
+    page.itemsHint:SetTextColor(T.dim[1], T.dim[2], T.dim[3])
+    page.itemsList = makeList(items, 16, -32, 620, ROW * 16)
+    page.itemsTotal = label(items, '', 22, -(40 + ROW * 16), 480, 13)
+    page.itemsSort = textButton(items, 90, function() Mailer.ToggleSort() end)
+    place(page.itemsSort, 'TOPLEFT', 538, -(40 + ROW * 16))
+    items:Hide()
+
+    -- Ignored.
     local ign = CreateFrame('Frame', nil, page)
     ign:SetPoint('TOPLEFT', 0, -84); ign:SetSize(980, 520)
     page.ignoredView = ign
@@ -772,6 +1082,25 @@ function Mailer.Build(page, api)
     page.ignoredHint:SetTextColor(T.dim[1], T.dim[2], T.dim[3])
     page.ignoredList = makeList(ign, 16, -32, 620, ROW * 16)
     ign:Hide()
+
+    -- History: totals and one row per day.
+    local hist = CreateFrame('Frame', nil, page)
+    hist:SetPoint('TOPLEFT', 0, -84); hist:SetSize(980, 520)
+    page.historyView = hist
+    page.historyTotals = label(hist, '', 22, -8, 940, 13)
+    local cols = {{'DAY', 22}, {'MAILS', 170}, {'STACKS', 250}, {'VALUE', 340}}
+    for _, c in ipairs(cols) do local l = label(hist, c[1], c[2], -40, 140, 11); l:SetTextColor(g[1], g[2], g[3]) end
+    page.historyRows = {}
+    for i = 1, HISTORY_ROWS do
+        local y = -40 - i * 20
+        page.historyRows[i] = {day = label(hist, '', 22, y, 140, 12), mails = label(hist, '', 170, y, 70, 12),
+            stacks = label(hist, '', 250, y, 80, 12), value = label(hist, '', 340, y, 400, 12)}
+    end
+    page.historyEmpty = label(hist, '', 22, -62, 900, 12); page.historyEmpty:SetTextColor(T.dim[1], T.dim[2], T.dim[3])
+    page.historyNote = label(hist, 'Mail sent to your banker from all your characters; value = NgcFarm prices when sent, plus gold.',
+        22, -40 - (HISTORY_ROWS + 1) * 20 - 6, 900, 11)
+    page.historyNote:SetTextColor(T.dim[1], T.dim[2], T.dim[3])
+    hist:Hide()
 
     page.view = 'main'
     Mailer.page = page
@@ -781,9 +1110,23 @@ end
 function Mailer.PageView(view)
     local page = Mailer.page
     if not page then return end
-    page.view = view == 'ignored' and 'ignored' or 'main'
-    page.ignoredList.offset = 0
+    page.view = PAGE_VIEWS[view] and view or 'main'
+    page.ignoredList.offset, page.itemsList.offset = 0, 0
     Mailer.Refresh()
+end
+
+local function paintHistory(page)
+    local days, totals = Mailer.HistorySummary()
+    page.historyTotals:SetText(('Today: %s (%s)     Last 7 days: %s (%s)     All: %s (%s)'):format(
+        money(totals.today.value), plural(totals.today.mails, 'mail'), money(totals.week.value), plural(totals.week.mails, 'mail'),
+        money(totals.all.value), plural(totals.all.mails, 'mail')))
+    for i, row in ipairs(page.historyRows) do
+        local d = days[i]
+        row.day:SetText(d and d.label or ''); row.mails:SetText(d and tostring(d.mails) or '')
+        row.stacks:SetText(d and tostring(d.stacks) or '')
+        row.value:SetText(d and (money(d.value + d.gold) .. (d.gold > 0 and (' |cff%s(%s gold)|r'):format(DIM_HEX, money(d.gold)) or '')) or '')
+    end
+    page.historyEmpty:SetText(#days == 0 and 'Nothing sent to the banker yet.' or '')
 end
 
 function Mailer.Refresh()
@@ -795,14 +1138,24 @@ function Mailer.Refresh()
         .. '     Mailbox: ' .. (Mailer.mailboxOpen and ('|cff%sopen|r'):format(GREEN_HEX) or ('|cff%sclosed|r'):format(DIM_HEX))
     if Mailer.bankerError then line = line .. '     |cffff5555' .. Mailer.bankerError .. '|r' end
     page.status:SetText(line)
+    page.refill:SetChecked(Mailer.RefillOn())
     local ignored = Mailer.IgnoredList()
     page.tabIgnored:SetText('Ignored (' .. #ignored .. ')')
-    paintTab(page.tabMain, page.view == 'main'); paintTab(page.tabIgnored, page.view == 'ignored')
-    if page.view == 'ignored' then
-        page.main:Hide(); page.ignoredView:Show()
+    local view = page.view
+    paintTab(page.tabMain, view == 'main'); paintTab(page.tabItems, view == 'items')
+    paintTab(page.tabIgnored, view == 'ignored'); paintTab(page.tabHistory, view == 'history')
+    local frames = {main = page.main, items = page.itemsView, ignored = page.ignoredView, history = page.historyView}
+    for key, frame in pairs(frames) do if key == view then frame:Show() else frame:Hide() end end
+    if try(page, 'IsVisible') == false then return end         -- NgcFarm window closed: skip the bag scan
+    if view == 'items' then
+        local list, _, info = Mailer.Scan()
+        page.itemsList:SetData(list, 'items', 'No mailable items in your bags.')
+        page.itemsTotal:SetText(totalText(info))
+        paintSort(page.itemsSort)
+    elseif view == 'ignored' then
         page.ignoredList:SetData(ignored, 'ignored', 'No ignored items.')
-    else
-        page.ignoredView:Hide(); page.main:Show()
+    elseif view == 'history' then
+        paintHistory(page)
     end
 end
 
@@ -858,6 +1211,23 @@ if API and API.RegisterModule then
         Build = Mailer.Build, OnShow = Mailer.Refresh})
 end
 
+-- Every send, whatever started it: the history keeps those addressed to the banker.
+if type(hooksecurefunc) == 'function' then
+    pcall(hooksecurefunc, 'SendMail', function(to) Mailer.SnapshotSend(to) end)
+end
+
+-- After a Mailer mail with stacks left is sent, prepare the next one (option, on by default).
+local function refill()
+    if not (Mailer.refillPending and Mailer.RefillOn() and Mailer.mailboxOpen) then Mailer.refillPending = false; return end
+    Mailer.refillPending = false
+    local function go()
+        if not Mailer.mailboxOpen or fill or take then return end
+        local _, msg = Mailer.Fill()
+        if msg then say(msg) else Mailer.RefreshFrame() end
+    end
+    if not after(.5, go) then go() end                          -- bags and the send form settle first
+end
+
 -- Bag and item-data events come in bursts: refresh once, a moment later.
 local pending
 local function soon()
@@ -869,9 +1239,11 @@ end
 
 local events = CreateFrame('Frame')
 for _, e in ipairs({'MAIL_SHOW', 'MAIL_CLOSED', 'BAG_UPDATE', 'BAG_UPDATE_DELAYED', 'ITEM_LOCK_CHANGED',
-    'MAIL_SEND_INFO_UPDATE', 'MAIL_SEND_SUCCESS', 'MAIL_FAILED', 'GET_ITEM_INFO_RECEIVED', 'ITEM_DATA_LOAD_RESULT'}) do
+    'MAIL_SEND_INFO_UPDATE', 'MAIL_SEND_SUCCESS', 'MAIL_FAILED', 'MAIL_INBOX_UPDATE', 'MAIL_SUCCESS', 'PLAYER_MONEY',
+    'GET_ITEM_INFO_RECEIVED', 'ITEM_DATA_LOAD_RESULT'}) do
     pcall(events.RegisterEvent, events, e)       -- an event this client does not have is skipped
 end
+local takeEvents = {MAIL_INBOX_UPDATE = true, MAIL_SUCCESS = true, PLAYER_MONEY = true, BAG_UPDATE = true, BAG_UPDATE_DELAYED = true}
 events:SetScript('OnEvent', function(_, event)
     if event == 'MAIL_SHOW' then
         Mailer.mailboxOpen = true
@@ -881,11 +1253,21 @@ events:SetScript('OnEvent', function(_, event)
         Mailer.Refresh()
     elseif event == 'MAIL_CLOSED' then
         Mailer.mailboxOpen = false
+        Mailer.refillPending = false
+        sending = nil
         if fill then Mailer.FinishFill('closed') end
+        if take then Mailer.FinishTake('closed') end
         Mailer.Refresh()
     else
         if (event == 'MAIL_SEND_INFO_UPDATE' or event == 'ITEM_LOCK_CHANGED') and fill then Mailer.Confirm(false) end
-        if event == 'MAIL_SEND_SUCCESS' then Mailer.message = nil end
+        if takeEvents[event] and take then Mailer.TakeConfirm(false) end
+        if event == 'MAIL_SEND_SUCCESS' then
+            Mailer.message = nil
+            Mailer.RecordSent()
+            refill()
+        elseif event == 'MAIL_FAILED' then
+            sending = nil
+        end
         soon()
     end
 end)

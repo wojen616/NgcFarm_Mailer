@@ -2,7 +2,7 @@
 
 An **NgcFarm module** (WoW Forever, Classic client): prepares mail with your farmed items for
 your banker character. It needs the [NgcFarm](../NgcFarm) addon (2.11+), which lists it in its
-sidebar under **Modules**. Without this addon NgcFarm simply shows no modules.
+sidebar under **Modules**; values need NgcFarm with `NgcFarmAPI.ItemValue` (API 2). Without this addon NgcFarm simply shows no modules.
 
 ## How it works
 
@@ -24,12 +24,25 @@ sidebar under **Modules**. Without this addon NgcFarm simply shows no modules.
    - It keeps the attachments already in the mail and fills only the free slots.
    - It stops, changing nothing, when the mail is for someone else, has gold or COD, or an item is
      on the cursor; and it stops when the mailbox is closed.
-5. The small red **x** next to an item ignores it: every stack of it leaves the list and Fill Mail
+   - When stacks are left, the next mail is filled right after you send this one (option
+     *Fill the next mail after you send one*, on by default).
+5. **Take All** (on the banker) takes the items and gold from mail whose subject starts with
+   `NgcFarm`, one at a time; COD mail is never touched. It stops on full bags.
+6. Each row shows the item's **NgcFarm value** (AH after the cut or vendor, the price source from
+   NgcFarm Options); the total is under the list. Sort by value (Fill Mail then takes the most
+   valuable first) or by name.
+7. The small red **x** next to an item ignores it: every stack of it leaves the list and Fill Mail
    skips it. The **Ignored** tab (in the frame and on the module page, same data) lists those items,
    also when they are not in your bags; **Restore** brings an item back.
 
+The module page (NgcFarm → Modules → Mailer) has **Mailer** (banker, options), **Items** (the bag
+list with values, also away from a mailbox), **Ignored** and **History**: what went to the banker
+today, in the last 7 days and in all, one row per day (mails, stacks, value incl. gold), from every
+mail sent to the banker by any of your characters.
+
 Saved data: `NgcFarmDB.modules.mailer` → `chars["Name-Realm"] = {banker, ignored = {[itemID] = {name, link, icon}}}`,
-`frameOpen` (the frame reopens with the mailbox when you left it open).
+`frameOpen` (the frame reopens with the mailbox when you left it open), `sort`, `refill`,
+`history` (last 1000 mails to the banker: time, from, to, stacks, items, value, gold).
 
 ## Installation
 

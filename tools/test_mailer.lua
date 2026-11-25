@@ -75,6 +75,7 @@ C_Container = {
             iconFileID = 100 + s.id, quality = 1, isBound = s.bound or false, isLocked = s.locked or false}
     end,
     PickupContainerItem = function(bag, slot) Cursor = {bag = bag, slot = slot} end,
+    GetContainerNumFreeSlots = function(bag) return bag == 0 and freeSlots or 0, 0 end,
 }
 local attached = {}
 local refuse = {}                                            -- item ids the mail refuses
@@ -95,7 +96,25 @@ function MailFrameTab_OnClick(_, id) tabClicked = id; SendMailFrame.shown = true
 SendMailFrame = CreateFrame('Frame', 'SendMailFrame'); SendMailFrame.shown = false
 SendMailNameEditBox = CreateFrame('EditBox', 'SendMailNameEditBox')
 SendMailSubjectEditBox = CreateFrame('EditBox', 'SendMailSubjectEditBox'); SendMailSubjectEditBox.text = ''
-function date(fmt) assert(fmt == '%d.%m.%Y'); return '25.11.2026' end
+local now = os.time({year = 2026, month = 11, day = 25, hour = 12})
+function time() return now end
+function date(fmt, t) return os.date(fmt, t or now) end
+local hooks = {}
+function hooksecurefunc(name, fn) hooks[name] = fn end
+-- Inbox: {sender, subject, money, cod, items = {[attachment] = itemID}}
+local inbox = {}
+freeSlots = 20
+function GetInboxNumItems() return #inbox end
+function GetInboxHeaderInfo(i)
+    local m = inbox[i]; local n = 0
+    for _ in pairs(m.items) do n = n + 1 end
+    return nil, nil, m.sender, m.subject, m.money or 0, m.cod or 0, 30, n
+end
+function GetInboxItem(i, a) local id = inbox[i] and inbox[i].items[a]; return id and names[id] or nil end
+local takeWorks = true
+local function dropEmpty(i) local m = inbox[i]; if (m.money or 0) == 0 and next(m.items) == nil then table.remove(inbox, i) end end
+function TakeInboxMoney(i) if takeWorks then inbox[i].money = 0; dropEmpty(i) end end
+function TakeInboxItem(i, a) if takeWorks then inbox[i].items[a] = nil; freeSlots = freeSlots - 1; dropEmpty(i) end end
 SendMailMoney = CreateFrame('Frame', 'SendMailMoney'); SendMailMoney.copper = 0
 function MoneyInputFrame_GetCopper(f) return f.copper end
 SendMailCODButton = CreateFrame('CheckButton', 'SendMailCODButton')
@@ -193,9 +212,16 @@ check('scan: bags 0-4 + reagent bag, no bank; bound / quest / locked / not loade
     assert(not byId[5000], 'quest item (bindType 4) left out even though it is not soulbound')
     assert(not byId[2447] and info.locked == 1, 'locked slot (in the mail) left out')
     assert(not byId[5001] and info.loading == 1 and requested[5001], 'item data requested')
-    local sorted = {}; for _, e in ipairs(list) do sorted[#sorted + 1] = e.name end
-    assert(table.concat(sorted, ',') == 'Empty Vial,Light Leather,Linen Cloth,Silk Cloth,Silverleaf', table.concat(sorted, ','))
-    assert(#stacks == 6)
+    local function names_(l) local t = {}; for _, e in ipairs(l) do t[#t + 1] = e.name end; return table.concat(t, ',') end
+    -- by value (default): silk 1000, leather 450, linen 270, vial 10, silverleaf without a price last
+    assert(names_(list) == 'Silk Cloth,Light Leather,Linen Cloth,Empty Vial,Silverleaf', names_(list))
+    assert(info.value == 1730 and info.unpriced == 1, tostring(info.value))
+    assert(byId[4306].value == 1000 and byId[765].value == nil)
+    assert(#stacks == 6 and stacks[1].id == 4306, 'Fill Mail takes the most valuable first')
+    M.ToggleSort()
+    assert(names_(M.Scan()) == 'Empty Vial,Light Leather,Linen Cloth,Silk Cloth,Silverleaf' and db.mailer.sort == 'name')
+    M.ToggleSort()
+    assert(M.SortMode() == 'value')
     cached[5001] = true
     list = M.Scan()
     local found; for _, e in ipairs(list) do if e.id == 5001 then found = true end end
@@ -216,7 +242,10 @@ check('mailbox tab: once, toggles the frame; frame takes the mailbox size and si
     local f = NgcFarmMailerFrame
     assert(f and f:IsShown() and f.parent == MailFrame and f.w == 338 and f.h == 424)
     assert(f.point[1] == 'TOPLEFT' and f.point[3] == 'TOPRIGHT' and f.side == 'right')
-    assert(visibleRows(f.list) == '2318,2589,4306,765', visibleRows(f.list))
+    assert(visibleRows(f.list) == '4306,2318,2589,765', visibleRows(f.list))
+    assert(f.list.rows[1].value.text:find('10', 1, true) and f.list.rows[4].value.text:find('—', 1, true), 'value column')
+    assert(f.total.text:find('Total: 1720c', 1, true) and f.total.text:find('1 item without a price', 1, true), f.total.text)
+    assert(f.sort.text.text:find('Sort: value', 1, true))
     assert(f.status:GetText():find('4 items, 5 stacks to mail, 1 in the mail', 1, true), f.status:GetText())
     tab.scripts.OnClick(tab, 'RightButton')
     assert(opened == 'mailer')
@@ -283,11 +312,11 @@ check('Fill Mail keeps existing attachments and only fills free slots up to the 
     assert(ok and msg == nil)
     runFill()
     assert(attachedCount() == 12)
-    assert(M.message:find('Attached 8 stacks', 1, true) and M.message:find('more: send', 1, true), M.message)
+    assert(M.message:find('Attached 8 stacks', 1, true) and M.message:find('go in the next mail after you send', 1, true), M.message)
     ok, msg = M.Fill()
     assert(ok and msg:find('full', 1, true) and msg:find('Mail value: ', 1, true), msg)
     local total, missing = M.MailValue()
-    assert(total == 1270 + 15 * 30 + 7 * 1000 and missing == 1, tostring(total))   -- + leather + 7 silk
+    assert(total == 1270 + 8 * 1000 and missing == 1, tostring(total))   -- + 8 silk: the most valuable first
     clearMail()
     assert(M.MailValue() == nil, 'empty mail: no value')
     local itemValue = NgcFarmAPI.ItemValue; NgcFarmAPI.ItemValue = nil
@@ -381,6 +410,126 @@ check('subject: written only when the player has not typed one', function()
     M.Fill()
     assert(SendMailSubjectEditBox.text == 'Linen', 'nothing touched when Fill Mail stops')
     clearMail()
+end)
+
+-- The game sends the mail: the hook sees it, the stacks leave the bags, the form clears.
+local function sendMail(to)
+    hooks.SendMail(to, SendMailSubjectEditBox.text, '')
+    for k, a in pairs(attached) do bags[a.bag][a.slot] = false; attached[k] = nil end
+    event('MAIL_SEND_SUCCESS')
+end
+
+check('after a Mailer mail is sent, the next one is filled; history records it', function()
+    clearMail()
+    bags[2] = {}; for i = 1, 16 do bags[2][i] = {id = 4306, n = 20} end    -- 21 stacks to mail
+    M.Fill(); runFill()
+    assert(attachedCount() == 12 and M.message:find('9 more go in the next mail', 1, true), M.message)
+    sendMail('Bankalt')
+    runFill()
+    assert(attachedCount() == 9, 'the rest went into the next mail: ' .. attachedCount())
+    assert(M.message:find('Attached 9 stacks', 1, true) and not M.message:find('more', 1, true), M.message)
+    local h = db.mailer.history
+    assert(#h == 1 and h[1].stacks == 12 and h[1].to == 'Bankalt' and h[1].from == 'Farmer-LivingFlame', 'recorded')
+    assert(h[1].value == 12 * 1000 and h[1].items[4306] == 240 and h[1].t == now, tostring(h[1].value))
+    sendMail('Bankalt')
+    assert(not M.Filling() and attachedCount() == 0, 'nothing left: no refill')
+    assert(#db.mailer.history == 2)
+    -- off: the option on the module page
+    local page = M.page
+    page.refill:SetChecked(false); page.refill.scripts.OnClick(page.refill)
+    assert(db.mailer.refill == false and not M.RefillOn())
+    clearMail()
+    bags[2] = {}; for i = 1, 16 do bags[2][i] = {id = 4306, n = 20} end
+    M.Fill(); runFill()
+    assert(M.message:find('more: send, then Fill Mail again', 1, true), M.message)
+    sendMail('Bankalt')
+    assert(attachedCount() == 0 and not M.Filling(), 'no refill when off')
+    page.refill:SetChecked(true); page.refill.scripts.OnClick(page.refill)
+    assert(M.RefillOn())
+    -- a mail to someone else is not in the history
+    attached[1] = {bag = 0, slot = 1, id = 2589}
+    sendMail('Someoneelse')
+    assert(#db.mailer.history == 3, 'only banker mail is recorded (3rd = the one above)')
+    clearMail()
+end)
+
+check('history: totals and one row per day on the module page', function()
+    local h = db.mailer.history
+    h[#h + 1] = {t = now - 3 * 86400, to = 'Bankalt', stacks = 4, value = 500, gold = 2000, items = {}}
+    h[#h + 1] = {t = now - 30 * 86400, to = 'Bankalt', stacks = 2, value = 100, items = {}}
+    local days, totals = M.HistorySummary()
+    assert(#days == 3 and days[1].label == '25.11.2026' and days[1].mails == 3, days[1].label)
+    assert(totals.today.mails == 3 and totals.week.mails == 4 and totals.all.mails == 5)
+    assert(totals.week.value == totals.today.value + 2500 and totals.all.value == totals.week.value + 100)
+    local page = M.page
+    page.tabHistory.scripts.OnClick(page.tabHistory)
+    assert(page.historyView:IsShown() and not page.main:IsShown())
+    assert(page.historyRows[1].day.text == '25.11.2026' and page.historyRows[1].mails.text == '3')
+    assert(page.historyRows[2].value.text:find('2500c', 1, true) and page.historyRows[2].value.text:find('2000c gold', 1, true))
+    assert(page.historyRows[4].day.text == '' and page.historyTotals.text:find('All: ', 1, true))
+    page.tabMain.scripts.OnClick(page.tabMain)
+end)
+
+check('module page Items: the bag list away from the mailbox, with values and the red x', function()
+    event('MAIL_CLOSED')
+    local page = M.page
+    page.tabItems.scripts.OnClick(page.tabItems)
+    assert(page.itemsView:IsShown() and not page.main:IsShown())
+    assert(visibleRows(page.itemsList) == '4306,2318,2589,765', visibleRows(page.itemsList))
+    assert(page.itemsTotal.text:find('Total: 1720c', 1, true))
+    page.itemsSort.scripts.OnClick(page.itemsSort)
+    assert(visibleRows(page.itemsList) == '2318,2589,4306,765', 'sorted by name')
+    page.itemsSort.scripts.OnClick(page.itemsSort)
+    page.itemsList.rows[1].action.scripts.OnClick(page.itemsList.rows[1].action)
+    assert(M.DB().ignored[4306] and not visibleRows(page.itemsList):find('4306'), 'ignored from the page')
+    M.Unignore(4306)
+    page.tabMain.scripts.OnClick(page.tabMain)
+    event('MAIL_SHOW')
+end)
+
+check('Take All: items and gold from NgcFarm mail only, never COD; one take per confirmation', function()
+    inbox = {
+        {sender = 'Alt', subject = 'NgcFarm 25.11.2026', items = {[1] = 2589, [2] = 4306}},
+        {sender = 'Guildie', subject = 'Hello', money = 500, items = {[1] = 2318}},
+        {sender = 'Alt2', subject = 'NgcFarm 24.11.2026', money = 1500, items = {[1] = 765}},
+        {sender = 'Scammer', subject = 'NgcFarm loot', cod = 100, items = {[1] = 2589}},
+    }
+    freeSlots = 20
+    local f = M.frame
+    M.RefreshFrame()
+    assert(f.take.enabledFlag == true and f.take.text == 'Take All (2)', tostring(f.take.text))
+    f.take.scripts.OnClick(f.take)
+    assert(M.Taking() and f.take.text == 'Taking…' and f.fill.enabledFlag == false)
+    for _ = 1, 20 do if not M.Taking() then break end; event('MAIL_INBOX_UPDATE') end
+    assert(not M.Taking())
+    assert(#inbox == 2 and inbox[1].subject == 'Hello' and inbox[2].cod == 100, 'other mail and COD mail untouched')
+    assert(M.message:find('Took 3 stacks and 1500c from NgcFarm mail.', 1, true), M.message)
+    M.RefreshFrame()
+    assert(f.take.enabledFlag == false and f.take.text == 'Take All')
+    local ok, msg = M.TakeAll(); assert(ok and msg:find('No NgcFarm mail', 1, true))
+end)
+
+check('Take All stops on full bags, a closed mailbox, or no answer', function()
+    inbox = {{subject = 'NgcFarm 25.11.2026', items = {[1] = 2589, [2] = 4306}}}
+    freeSlots = 1
+    M.TakeAll()
+    for _ = 1, 10 do if not M.Taking() then break end; event('BAG_UPDATE') end
+    assert(M.message:find('Took 1 stack', 1, true) and M.message:find('bags are full', 1, true) and M.message:find('1 NgcFarm mail left', 1, true), M.message)
+    freeSlots = 20
+    M.TakeAll()
+    assert(M.Taking())
+    event('MAIL_CLOSED')
+    assert(not M.Taking() and M.message:find('mailbox was closed', 1, true))
+    event('MAIL_SHOW')
+    local timers = {}
+    C_Timer = {After = function(_, fn) timers[#timers + 1] = fn end}
+    takeWorks = false
+    inbox = {{subject = 'NgcFarm 25.11.2026', items = {[1] = 2589}}}
+    M.TakeAll()
+    for _ = 1, 10 do local fn = table.remove(timers, 1); if not fn then break end; fn() end
+    assert(not M.Taking() and M.message:find('did not answer', 1, true), M.message)
+    takeWorks, C_Timer, inbox = true, nil, {}
+    M.RefreshFrame()
 end)
 
 check('scroll: the mouse wheel moves through a long list', function()
