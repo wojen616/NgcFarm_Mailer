@@ -1,5 +1,11 @@
 # NgcFarm Mailer changelog
 
+## 0.5.0 — milestone (2026-11-25)
+First milestone release, for NgcFarm 2.11.0. Everything from 0.1–0.4.3: the Mailer frame at the
+mailbox (Items with NgcFarm values, Ignored, Fill Mail with refill after send, Take All on the
+banker), the module page (banker per character, options, Items, Ignored, History with per-day
+and per-mail deletion), subject "NgcFarm <date>", mail value in the summary.
+
 ## 0.4.3 (2026-11-25)
 - History: a click on a day lists its mails (time, sender, stacks, value; tooltip with the items);
   each mail has its own red x (click twice).

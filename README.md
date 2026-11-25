@@ -1,7 +1,7 @@
 # NgcFarm Mailer
 
 An **NgcFarm module** (WoW Forever, Classic client): prepares mail with your farmed items for
-your banker character. It needs the [NgcFarm](../NgcFarm) addon (2.11+), which lists it in its
+your banker character. It needs the [NgcFarm](../NgcFarm) addon (2.11.0+), which lists it in its
 sidebar under **Modules**; values need NgcFarm with `NgcFarmAPI.ItemValue` (API 2). Without this addon NgcFarm simply shows no modules.
 
 ## How it works

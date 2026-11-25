@@ -9,7 +9,7 @@ local _, ns = ...
 --  * after you send a Mailer mail, the next one is filled (option); Take All on the banker
 --  * values per item (NgcFarm prices), a history of what went to the banker
 -- Banker and ignored items are kept per character in NgcFarmDB.modules.mailer.chars["Name-Realm"].
-local Mailer = {VERSION = '0.4.3'}
+local Mailer = {VERSION = '0.5.0'}
 ns.Mailer = Mailer
 _G.NgcFarmMailer = Mailer
 
