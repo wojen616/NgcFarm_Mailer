@@ -605,5 +605,22 @@ check('scroll: the mouse wheel moves through a long list', function()
     resetBags()
 end)
 
+check('bag changes refresh only what is on screen', function()
+    local timers = {}
+    C_Timer = {After = function(_, fn) timers[#timers + 1] = fn end}
+    local f, page = M.frame, M.page
+    local frameShown, pageShown = f:IsShown(), page:IsShown()
+    f:Hide(); page:Hide()
+    event('BAG_UPDATE'); event('GET_ITEM_INFO_RECEIVED')
+    assert(#timers == 0, 'nothing on screen: no refresh while farming')
+    page:Show(); event('BAG_UPDATE')
+    assert(#timers == 1, 'module page on screen: one refresh')
+    event('BAG_UPDATE'); assert(#timers == 1, 'a burst refreshes once')
+    timers[1]()
+    C_Timer = nil
+    if frameShown then f:Show() end
+    if not pageShown then page:Hide() end
+end)
+
 print(failed == 0 and 'all tests passed' or (failed .. ' failed'))
 if failed > 0 then os.exit(1) end

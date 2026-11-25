@@ -1,5 +1,11 @@
 # NgcFarm Mailer changelog
 
+## 0.5.3 — performance (2026-11-25)
+- Bag and item-data events (BAG_UPDATE comes with every loot while farming) refresh the Mailer
+  only while its mailbox window or its NgcFarm page is on screen. Before, once the module page had
+  been opened, every burst of bag changes rebuilt its lists in the background. The page catches up
+  when it is shown again. Works with NgcFarm 2.11.0 and newer.
+
 ## 0.5.2 (2026-11-25)
 - Folder structure: the textures (mailer.tga, mailer_logo.tga) moved to `Media/`; the TOC icon,
   the module/tab icon and the frame header point there. Same as NgcFarm 2.11.1 (Core/, Data/,

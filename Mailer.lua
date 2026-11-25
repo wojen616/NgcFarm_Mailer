@@ -1231,6 +1231,9 @@ function Mailer.Build(page, api)
 
     page.view = 'main'
     Mailer.page = page
+    -- Bag changes are not followed while the page is hidden: catch up when it shows
+    -- again (also when NgcFarm's main window reopens on this page).
+    if type(page.HookScript) == 'function' then pcall(page.HookScript, page, 'OnShow', function() Mailer.Refresh() end) end
     Mailer.Refresh()
 end
 
@@ -1403,8 +1406,16 @@ end
 
 -- Bag and item-data events come in bursts: refresh once, a moment later.
 local pending
+-- Only while the Mailer window or the module page is on screen: bags change with every
+-- loot while farming, and a hidden page is refreshed when it is shown (OnShow).
+local function visible(f)
+    if not (f and type(f.IsShown) == 'function' and f:IsShown()) then return false end
+    -- IsVisible: shown and every parent shown (the page sits in NgcFarm's main window).
+    if type(f.IsVisible) == 'function' then return f:IsVisible() ~= false end
+    return true
+end
 local function soon()
-    if not (Mailer.frame and Mailer.frame:IsShown()) and not Mailer.page then return end
+    if not visible(Mailer.frame) and not visible(Mailer.page) then return end
     if pending then return end
     pending = true
     if not after(.15, function() pending = nil; Mailer.RefreshAll() end) then pending = nil; Mailer.RefreshAll() end
