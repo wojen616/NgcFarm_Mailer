@@ -1,5 +1,8 @@
 # NgcFarm Mailer changelog
 
+## 0.4.1 (2026-11-25)
+- Banker names may have spaces (WoW Forever, e.g. "Ngc Bank"); repeated spaces become one.
+
 ## 0.4.0 (2026-11-25)
 - Fill the next mail after a send: when stacks are left, Fill Mail runs again after you send a
   Mailer mail (option on the module page, on by default). It still never sends.

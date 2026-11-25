@@ -9,7 +9,7 @@ local _, ns = ...
 --  * after you send a Mailer mail, the next one is filled (option); Take All on the banker
 --  * values per item (NgcFarm prices), a history of what went to the banker
 -- Banker and ignored items are kept per character in NgcFarmDB.modules.mailer.chars["Name-Realm"].
-local Mailer = {VERSION = '0.4.0'}
+local Mailer = {VERSION = '0.4.1'}
 ns.Mailer = Mailer
 _G.NgcFarmMailer = Mailer
 
@@ -115,13 +115,15 @@ end
 function Mailer.RefillOn() return moduleDB().refill ~= false end
 local function money(c) return API and API.Money and API.Money(c) or (tostring(c) .. 'c') end
 
--- Character names: "Name" (this realm) or "Name-Realm". Realm spaces are dropped, like the game does.
+-- Character names: "Name" (this realm) or "Name-Realm". Names may have spaces on WoW Forever;
+-- realm spaces are dropped, like the game does.
 function Mailer.ParseName(text)
     local s = trim(text)
     if s == '' then return nil end
     local name, r = s:match('^([^%-]+)%-(.*)$')
     name = trim(name or s)
-    if name == '' or name:find('[%s%d%p]') then return nil, 'A character name has letters only.' end
+    name = name:gsub('%s+', ' ')                 -- WoW Forever names may have spaces ("Ngc Bank")
+    if name == '' or name:find('[%d%p]') then return nil, 'A character name has letters and spaces only.' end
     if r then
         r = r:gsub('%s+', '')
         if r == '' then return nil, 'Add the realm after the dash, or remove the dash.' end
@@ -131,7 +133,7 @@ function Mailer.ParseName(text)
 end
 local function splitName(s)
     local n, r = s:match('^([^%-]+)%-(.+)$')
-    return (n or s):lower(), (r or realm()):gsub('%s+', ''):lower()
+    return trim(n or s):gsub('%s+', ' '):lower(), (r or realm()):gsub('%s+', ''):lower()
 end
 function Mailer.SameCharacter(a, b)
     if trim(a) == '' or trim(b) == '' then return false end
@@ -1035,7 +1037,7 @@ function Mailer.Build(page, api)
     edit:SetScript('OnEditFocusLost', function(self) Mailer.SetBanker(self:GetText()) end)
     edit:SetScript('OnEscapePressed', function(self) self:SetText(Mailer.Banker() or ''); try(self, 'ClearFocus') end)
     page.banker = edit
-    local hint = label(main, 'Name, or Name-Realm for another realm. Press Enter to save.', 256, -34, 640, 12)
+    local hint = label(main, 'Name (spaces allowed), or Name-Realm for another realm. Press Enter to save.', 256, -34, 640, 12)
     hint:SetTextColor(T.dim[1], T.dim[2], T.dim[3])
     page.status = label(main, '', 22, -70, 960, 13)
     local opt = label(main, 'OPTIONS', 22, -104, 400, 12); opt:SetTextColor(g[1], g[2], g[3])

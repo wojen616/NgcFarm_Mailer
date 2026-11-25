@@ -6,7 +6,7 @@ sidebar under **Modules**; values need NgcFarm with `NgcFarmAPI.ItemValue` (API 
 
 ## How it works
 
-1. Set your **banker** in NgcFarm → Modules → Mailer: `Name`, or `Name-Realm` for another realm,
+1. Set your **banker** in NgcFarm → Modules → Mailer: `Name` (spaces allowed on WoW Forever), or `Name-Realm` for another realm,
    then Enter. Banker and ignored items are saved **per character**.
 2. At a mailbox, click the NgcFarm tab on the right edge of the mail window (the NgcFarm logo with
    a small envelope). The **Mailer frame** opens beside the mailbox, the same size as it: on the
