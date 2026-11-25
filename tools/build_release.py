@@ -1,0 +1,23 @@
+"""Build release/NgcFarm_Mailer-<version>.zip from the TOC (version and file list)."""
+import pathlib
+import zipfile
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+NAME = 'NgcFarm_Mailer'
+
+
+def main():
+    toc = (ROOT / f'{NAME}.toc').read_text(encoding='utf-8')
+    version = next(l.split(':', 1)[1].strip() for l in toc.splitlines() if l.startswith('## Version'))
+    files = [l.strip() for l in toc.splitlines() if l.strip().endswith('.lua')]
+    out = ROOT / 'release' / f'{NAME}-{version}.zip'
+    out.parent.mkdir(exist_ok=True)
+    with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as z:
+        z.write(ROOT / f'{NAME}.toc', f'{NAME}/{NAME}.toc')
+        for name in files:
+            z.write(ROOT / name, f'{NAME}/{name}')
+    print(f'{out.relative_to(ROOT)}: {len(files)} Lua files')
+
+
+if __name__ == '__main__':
+    main()
