@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## Title: NgcFarm Mailer
 ## Notes: NgcFarm module: prepare mail with your farmed items for your banker character.
-## Version: 0.4.1
+## Version: 0.4.2
 ## Dependencies: NgcFarm
 ## IconTexture: Interface\AddOns\NgcFarm_Mailer\mailer
 

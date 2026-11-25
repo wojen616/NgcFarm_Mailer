@@ -38,7 +38,8 @@ sidebar under **Modules**; values need NgcFarm with `NgcFarmAPI.ItemValue` (API 
 The module page (NgcFarm → Modules → Mailer) has **Mailer** (banker, options), **Items** (the bag
 list with values, also away from a mailbox), **Ignored** and **History**: what went to the banker
 today, in the last 7 days and in all, one row per day (mails, stacks, value incl. gold), from every
-mail sent to the banker by any of your characters.
+mail sent to the banker by any of your characters. The red x deletes a day, **Clear history** deletes all (both ask with a
+second click); more than 16 days scroll with the mouse wheel.
 
 Saved data: `NgcFarmDB.modules.mailer` → `chars["Name-Realm"] = {banker, ignored = {[itemID] = {name, link, icon}}}`,
 `frameOpen` (the frame reopens with the mailbox when you left it open), `sort`, `refill`,

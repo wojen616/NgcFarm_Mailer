@@ -1,5 +1,9 @@
 # NgcFarm Mailer changelog
 
+## 0.4.2 (2026-11-25)
+- History: delete a day (red x, click twice) or the whole history (Clear history, click twice);
+  more than 16 days scroll with the mouse wheel.
+
 ## 0.4.1 (2026-11-25)
 - Banker names may have spaces (WoW Forever, e.g. "Ngc Bank"); repeated spaces become one.
 

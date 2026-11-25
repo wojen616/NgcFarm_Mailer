@@ -9,7 +9,7 @@ local _, ns = ...
 --  * after you send a Mailer mail, the next one is filled (option); Take All on the banker
 --  * values per item (NgcFarm prices), a history of what went to the banker
 -- Banker and ignored items are kept per character in NgcFarmDB.modules.mailer.chars["Name-Realm"].
-local Mailer = {VERSION = '0.4.1'}
+local Mailer = {VERSION = '0.4.2'}
 ns.Mailer = Mailer
 _G.NgcFarmMailer = Mailer
 
@@ -696,6 +696,24 @@ function Mailer.HistorySummary()
     return days, {today = today, week = week, all = all}
 end
 
+-- Delete the mails of one day (key "YYYY-MM-DD"), or the whole history. Returns how many went.
+function Mailer.DeleteHistoryDay(key)
+    local m = moduleDB()
+    if type(m.history) ~= 'table' then return 0 end
+    local kept, removed = {}, 0
+    for _, e in ipairs(m.history) do
+        if fmtDate('%Y-%m-%d', e.t or 0) == key then removed = removed + 1 else kept[#kept + 1] = e end
+    end
+    m.history = kept
+    return removed
+end
+function Mailer.ClearHistory()
+    local m = moduleDB()
+    local n = type(m.history) == 'table' and #m.history or 0
+    m.history = {}
+    return n
+end
+
 ---------------------------------------------------------------------------------------------
 -- A scrolling list of item rows (manual rows, mouse wheel). mode 'items' (count, value, red x
 -- = ignore) or 'ignored' (Restore).
@@ -1012,6 +1030,7 @@ end
 ---------------------------------------------------------------------------------------------
 local PAGE_VIEWS = {main = true, items = true, ignored = true, history = true}
 local HISTORY_ROWS = 16
+local HISTORY_NOTE = 'Mail sent to your banker from all your characters; value = NgcFarm prices when sent, plus gold. The red x deletes a day.'
 
 function Mailer.Build(page, api)
     local U = api.UI or {}
@@ -1095,11 +1114,51 @@ function Mailer.Build(page, api)
     page.historyRows = {}
     for i = 1, HISTORY_ROWS do
         local y = -40 - i * 20
-        page.historyRows[i] = {day = label(hist, '', 22, y, 140, 12), mails = label(hist, '', 170, y, 70, 12),
+        local row = {day = label(hist, '', 22, y, 140, 12), mails = label(hist, '', 170, y, 70, 12),
             stacks = label(hist, '', 250, y, 80, 12), value = label(hist, '', 340, y, 400, 12)}
+        -- Delete a day: the red x asks once more ("Click again to delete"), the second click deletes.
+        local del = CreateFrame('Button', nil, hist)
+        del:SetSize(150, 18); place(del, 'TOPLEFT', 760, y + 3)
+        del.text = label(del, '', 0, -3, 150, 12); try(del.text, 'SetJustifyH', 'RIGHT')
+        try(del, 'SetHighlightTexture', WHITE)
+        local hl = try(del, 'GetHighlightTexture'); if hl then try(hl, 'SetVertexColor', 1, .2, .2, .12) end
+        del:SetScript('OnClick', function(self)
+            if not self.key then return end
+            if page.historyConfirm == self.key then
+                page.historyConfirm = nil
+                Mailer.DeleteHistoryDay(self.key)
+            else
+                page.historyConfirm = self.key
+            end
+            Mailer.Refresh()
+        end)
+        del:SetScript('OnEnter', function(self)
+            if not (GameTooltip and self.key) then return end
+            GameTooltip:SetOwner(self, 'ANCHOR_RIGHT'); GameTooltip:SetText('Delete this day')
+            GameTooltip:AddLine(('Removes the %s from %s from the history. Click twice.'):format(plural(self.mails or 0, 'mail'), self.label or ''), 1, 1, 1, true)
+            GameTooltip:Show()
+        end)
+        del:SetScript('OnLeave', function() if GameTooltip then GameTooltip:Hide() end end)
+        row.del = del
+        page.historyRows[i] = row
     end
+    page.historyClear = button(hist, 'Clear history', 780, -32, 130, function()
+        if page.historyConfirm == 'all' then
+            page.historyConfirm = nil
+            Mailer.ClearHistory()
+        else
+            page.historyConfirm = 'all'
+        end
+        Mailer.Refresh()
+    end)
+    page.historyOffset = 0
+    try(hist, 'EnableMouseWheel', true)
+    hist:SetScript('OnMouseWheel', function(_, delta)
+        page.historyOffset = math.max(0, (page.historyOffset or 0) - (delta or 0) * 3)
+        Mailer.Refresh()
+    end)
     page.historyEmpty = label(hist, '', 22, -62, 900, 12); page.historyEmpty:SetTextColor(T.dim[1], T.dim[2], T.dim[3])
-    page.historyNote = label(hist, 'Mail sent to your banker from all your characters; value = NgcFarm prices when sent, plus gold.',
+    page.historyNote = label(hist, HISTORY_NOTE,
         22, -40 - (HISTORY_ROWS + 1) * 20 - 6, 900, 11)
     page.historyNote:SetTextColor(T.dim[1], T.dim[2], T.dim[3])
     hist:Hide()
@@ -1113,7 +1172,7 @@ function Mailer.PageView(view)
     local page = Mailer.page
     if not page then return end
     page.view = PAGE_VIEWS[view] and view or 'main'
-    page.ignoredList.offset, page.itemsList.offset = 0, 0
+    page.ignoredList.offset, page.itemsList.offset, page.historyOffset, page.historyConfirm = 0, 0, 0, nil
     Mailer.Refresh()
 end
 
@@ -1122,13 +1181,29 @@ local function paintHistory(page)
     page.historyTotals:SetText(('Today: %s (%s)     Last 7 days: %s (%s)     All: %s (%s)'):format(
         money(totals.today.value), plural(totals.today.mails, 'mail'), money(totals.week.value), plural(totals.week.mails, 'mail'),
         money(totals.all.value), plural(totals.all.mails, 'mail')))
+    page.historyOffset = math.max(0, math.min(page.historyOffset or 0, #days - #page.historyRows))
     for i, row in ipairs(page.historyRows) do
-        local d = days[i]
+        local d = days[page.historyOffset + i]
         row.day:SetText(d and d.label or ''); row.mails:SetText(d and tostring(d.mails) or '')
         row.stacks:SetText(d and tostring(d.stacks) or '')
         row.value:SetText(d and (money(d.value + d.gold) .. (d.gold > 0 and (' |cff%s(%s gold)|r'):format(DIM_HEX, money(d.gold)) or '')) or '')
+        row.del.key, row.del.label, row.del.mails = d and d.key, d and d.label, d and d.mails
+        if d then
+            row.del.text:SetText(page.historyConfirm == d.key and '|cffff3b3bClick again to delete|r' or '|cffff3b3bx|r')
+            row.del:Show()
+        else
+            row.del:Hide()
+        end
     end
     page.historyEmpty:SetText(#days == 0 and 'Nothing sent to the banker yet.' or '')
+    page.historyClear:SetText(page.historyConfirm == 'all' and 'Click again to clear' or 'Clear history')
+    setEnabled(page.historyClear, #days > 0)
+    if #days > #page.historyRows then
+        page.historyNote:SetText(('Days %d-%d of %d (mouse wheel to scroll). '):format(page.historyOffset + 1,
+            math.min(#days, page.historyOffset + #page.historyRows), #days) .. HISTORY_NOTE)
+    else
+        page.historyNote:SetText(HISTORY_NOTE)
+    end
 end
 
 function Mailer.Refresh()

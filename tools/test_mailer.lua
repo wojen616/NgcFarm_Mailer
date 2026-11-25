@@ -470,6 +470,30 @@ check('history: totals and one row per day on the module page', function()
     assert(page.historyRows[1].day.text == '25.11.2026' and page.historyRows[1].mails.text == '3')
     assert(page.historyRows[2].value.text:find('2500c', 1, true) and page.historyRows[2].value.text:find('2000c gold', 1, true))
     assert(page.historyRows[4].day.text == '' and page.historyTotals.text:find('All: ', 1, true))
+    -- delete a day: the first click asks, the second deletes
+    local del = page.historyRows[2].del
+    assert(del.text.text:find('x', 1, true) and not page.historyRows[4].del.shown)
+    del.scripts.OnClick(del)
+    assert(del.text.text:find('Click again to delete', 1, true) and #db.mailer.history == 5, 'asks first')
+    del.scripts.OnClick(del)
+    assert(#db.mailer.history == 4 and page.historyRows[2].day.text ~= days[2].label, 'that day is gone')
+    assert(page.historyRows[3].day.text == '' and page.historyRows[2].del.text.text == '|cffff3b3bx|r')
+    -- clear all: twice as well; switching tabs drops a pending confirmation
+    page.historyClear.scripts.OnClick(page.historyClear)
+    assert(page.historyClear.text == 'Click again to clear' and #db.mailer.history == 4)
+    page.tabMain.scripts.OnClick(page.tabMain); page.tabHistory.scripts.OnClick(page.tabHistory)
+    assert(page.historyClear.text == 'Clear history', 'confirmation dropped')
+    page.historyClear.scripts.OnClick(page.historyClear); page.historyClear.scripts.OnClick(page.historyClear)
+    assert(#db.mailer.history == 0 and page.historyEmpty.text:find('Nothing sent', 1, true) and page.historyClear.enabledFlag == false)
+    -- many days scroll with the mouse wheel
+    for i = 1, 20 do db.mailer.history[i] = {t = now - i * 86400, to = 'Bankalt', stacks = 1, value = 10, items = {}} end
+    M.Refresh()
+    assert(page.historyRows[1].day.text == os.date('%d.%m.%Y', now - 86400) and page.historyNote.text:find('Days 1-16 of 20', 1, true))
+    page.historyView.scripts.OnMouseWheel(page.historyView, -1)
+    assert(page.historyOffset == 3 and page.historyRows[1].day.text == os.date('%d.%m.%Y', now - 4 * 86400))
+    page.historyView.scripts.OnMouseWheel(page.historyView, -10)
+    assert(page.historyOffset == 4, 'stops at the last day')
+    db.mailer.history = {}
     page.tabMain.scripts.OnClick(page.tabMain)
 end)
 
