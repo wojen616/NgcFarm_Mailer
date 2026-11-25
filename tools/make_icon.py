@@ -1,5 +1,5 @@
 """Make the Mailer textures from the NgcFarm logo: python tools/make_icon.py <NgcFarm>/curseforge/logo.png
-mailer.tga (64 px: tab and module icon) and mailer_logo.tga (128 px: frame header) =
+Media/mailer.tga (64 px: tab and module icon) and Media/mailer_logo.tga (128 px: frame header) =
 the original logo with a small white envelope in the bottom-right corner."""
 import sys
 from PIL import Image, ImageDraw
@@ -20,4 +20,4 @@ d.line([(x1 + 10, y1 + 10), (cx, cy), (x2 - 10, y1 + 10)], fill=(20, 20, 20, 255
 import pathlib
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 for size, out in ((64, 'mailer.tga'), (128, 'mailer_logo.tga')):
-    base.resize((size, size), Image.LANCZOS).save(ROOT / out)
+    base.resize((size, size), Image.LANCZOS).save(ROOT / 'Media' / out)

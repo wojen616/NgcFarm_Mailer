@@ -158,7 +158,7 @@ local function clearMail() for k in pairs(attached) do attached[k] = nil end; re
 
 check('registers as the NgcFarm module "mailer" with the Mailer icon', function()
     assert(registered and registered.id == 'mailer' and registered.name == 'Mailer' and registered.Build and registered.OnShow)
-    assert(registered.icon == 'Interface\\AddOns\\NgcFarm_Mailer\\mailer')
+    assert(registered.icon == 'Interface\\AddOns\\NgcFarm_Mailer\\Media\\mailer')
     assert(M._events.events.MAIL_SHOW and M._events.events.MAIL_SEND_INFO_UPDATE and M._events.events.GET_ITEM_INFO_RECEIVED)
 end)
 
@@ -239,7 +239,7 @@ check('mailbox tab: once, toggles the frame; frame takes the mailbox size and si
     event('MAIL_SHOW')
     local tab = NgcFarmMailerTab
     assert(tab and tab.parent == MailFrame and tab.point[3] == 'TOPRIGHT')
-    assert(tab.normal == 'Interface\\AddOns\\NgcFarm_Mailer\\mailer')
+    assert(tab.normal == 'Interface\\AddOns\\NgcFarm_Mailer\\Media\\mailer')
     assert(tab.checkedTex and tab.checkedTex.blend == 'ADD', 'checked glow is additive, the icon stays visible')
     assert(not M.frame or not M.frame:IsShown(), 'closed until clicked')
     tab.scripts.OnClick(tab, 'LeftButton')

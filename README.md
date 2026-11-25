@@ -48,13 +48,23 @@ Saved data: `NgcFarmDB.modules.mailer` → `chars["Name-Realm"] = {banker, ignor
 
 ## Installation
 
-Copy `NgcFarm_Mailer.toc`, `Mailer.lua`, `mailer.tga` and `mailer_logo.tga` into
-`World of Warcraft/_forever_/Interface/AddOns/NgcFarm_Mailer/` (a release zip contains the folder),
-next to `NgcFarm`, and restart the game.
+Copy `NgcFarm_Mailer.toc`, `Mailer.lua` and the `Media/` folder (`mailer.tga`, `mailer_logo.tga`)
+into `World of Warcraft/_forever_/Interface/AddOns/NgcFarm_Mailer/` (a release zip contains the
+folder), next to `NgcFarm`, and restart the game. Updating from 0.5.1 or older: the old
+`mailer.tga` and `mailer_logo.tga` next to the TOC can be deleted.
+
+## Repository layout
+
+```
+NgcFarm_Mailer.toc, Mailer.lua   the module (one Lua file: data, mailbox frame, module page)
+Media/                           textures: mailer.tga (icon), mailer_logo.tga (frame header)
+tools/                           tests, texture maker, release builder (not shipped)
+release/                         ready-to-install packages (NgcFarm_Mailer-<version>.zip)
+```
 
 ## Development
 
-- Module API: see NgcFarm's `Modules.lua` (`NgcFarmAPI.RegisterModule`, `DB`, `Open`, `UI`).
+- Module API: see NgcFarm's `Core/Modules.lua` (`NgcFarmAPI.RegisterModule`, `DB`, `Open`, `UI`).
 - Tests (mocked WoW API): `texlua tools/test_mailer.lua`
 - Textures: `python tools/make_icon.py <NgcFarm>/curseforge/logo.png` (the NgcFarm logo with an envelope)
 - Release zip: `python tools/build_release.py` → `release/NgcFarm_Mailer-<version>.zip`

@@ -1,5 +1,11 @@
 # NgcFarm Mailer changelog
 
+## 0.5.2 (2026-11-25)
+- Folder structure: the textures (mailer.tga, mailer_logo.tga) moved to `Media/`; the TOC icon,
+  the module/tab icon and the frame header point there. Same as NgcFarm 2.11.1 (Core/, Data/,
+  UI/, Media/); works with NgcFarm 2.11.0 and 2.11.1. Nothing else changed.
+- Updating: the old mailer.tga and mailer_logo.tga next to the TOC can be deleted.
+
 ## 0.5.1 — bugfix (2026-11-25)
 - Fill Mail and Take All were slow since 0.3.0: each stack waited for a confirming event and
   often for the 2 s timeout. Fill Mail now attaches stack after stack with a short pause (an

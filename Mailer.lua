@@ -13,7 +13,7 @@ local Mailer = {VERSION = '0.5.1'}
 ns.Mailer = Mailer
 _G.NgcFarmMailer = Mailer
 
-local MEDIA = 'Interface\\AddOns\\NgcFarm_Mailer\\'
+local MEDIA = 'Interface\\AddOns\\NgcFarm_Mailer\\Media\\'
 local ICON = MEDIA .. 'mailer'              -- NgcFarm logo with a small white envelope
 local LOGO = MEDIA .. 'mailer_logo'         -- the same, 128 px, for the frame header
 local WHITE = 'Interface\\Buttons\\WHITE8X8'
