@@ -1,5 +1,9 @@
 # NgcFarm Mailer changelog
 
+## 0.3.2 (2026-11-25)
+- Fill Mail writes the subject "NgcFarm <dd.mm.yyyy>" when you have not typed one (empty, the
+  game's item-name subject, or an earlier Mailer subject); a subject you typed stays.
+
 ## 0.3.1 (2026-11-25)
 - Mailbox tab: the icon stays visible while the Mailer frame is open (the checked glow was drawn
   opaque over it).

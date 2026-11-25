@@ -7,7 +7,7 @@ local _, ns = ...
 --    the mail events); it never sends
 --  * Ignored: its own tab here and on the module page (same data); Restore brings an item back
 -- Banker and ignored items are kept per character in NgcFarmDB.modules.mailer.chars["Name-Realm"].
-local Mailer = {VERSION = '0.3.1'}
+local Mailer = {VERSION = '0.3.2'}
 ns.Mailer = Mailer
 _G.NgcFarmMailer = Mailer
 
@@ -314,6 +314,29 @@ local function draftCOD()
 end
 local function cursorBusy() return CursorHasItem and CursorHasItem() and true or false end
 
+-- Subject "NgcFarm <date>", written only when the player has not typed one: the field is empty,
+-- holds the name of an attached item (the game fills that in) or an earlier Mailer subject.
+local function today()
+    local fmt = date or (os and os.date)
+    return fmt and fmt('%d.%m.%Y') or ''
+end
+function Mailer.Subject() return trim('NgcFarm ' .. today()) end
+local function autoSubject(text)
+    if text == '' or text:find('^NgcFarm %d') then return true end
+    for i = 1, ATTACHMENTS_MAX_SEND or 12 do
+        local name = GetSendMailItem and GetSendMailItem(i)
+        if name and name == text then return true end
+    end
+    return false
+end
+function Mailer.SetSubject()
+    local box = SendMailSubjectEditBox
+    if not box then return false end
+    if not autoSubject(trim(box:GetText())) then return false end
+    box:SetText(Mailer.Subject())
+    return true
+end
+
 function Mailer.Filling() return fill ~= nil end
 
 local function say(msg)
@@ -345,6 +368,7 @@ function Mailer.Fill()
     if free == 0 then return true, 'The mail is full. Send it, then press Fill Mail again.', 0 end
     local _, stacks = Mailer.Scan()
     if #stacks == 0 then return true, 'Nothing to attach.', 0 end
+    Mailer.SetSubject()                  -- before attaching, so the game does not put an item name there
     fill = {queue = stacks, banker = banker, added = 0, failed = 0, total = math.min(free, #stacks), token = 0}
     Mailer.message = ('Attaching 0/%d…'):format(fill.total)
     Mailer.Step()

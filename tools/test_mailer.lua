@@ -79,14 +79,14 @@ C_Container = {
 local attached = {}
 local refuse = {}                                            -- item ids the mail refuses
 lost = false
-function GetSendMailItem(i) return attached[i] and 'x' or nil end
+function GetSendMailItem(i) local a = attached[i]; return a and names[a.id] or nil end
 function ClickSendMailItemButton(i)
     assert(Cursor, 'an item on the cursor')
     local s = bags[Cursor.bag][Cursor.slot]
     if refuse[s.id] then return end                         -- stays on the cursor
     if lost then Cursor = nil; return end                   -- taken, never confirmed
     assert(not attached[i], 'slot ' .. i .. ' is free')
-    attached[i] = Cursor; s.locked = true; Cursor = nil
+    Cursor.id = s.id; attached[i] = Cursor; s.locked = true; Cursor = nil
 end
 function CursorHasItem() return Cursor ~= nil end
 function ClearCursor() Cursor = nil end
@@ -94,6 +94,8 @@ local tabClicked
 function MailFrameTab_OnClick(_, id) tabClicked = id; SendMailFrame.shown = true end
 SendMailFrame = CreateFrame('Frame', 'SendMailFrame'); SendMailFrame.shown = false
 SendMailNameEditBox = CreateFrame('EditBox', 'SendMailNameEditBox')
+SendMailSubjectEditBox = CreateFrame('EditBox', 'SendMailSubjectEditBox'); SendMailSubjectEditBox.text = ''
+function date(fmt) assert(fmt == '%d.%m.%Y'); return '25.11.2026' end
 SendMailMoney = CreateFrame('Frame', 'SendMailMoney'); SendMailMoney.copper = 0
 function MoneyInputFrame_GetCopper(f) return f.copper end
 SendMailCODButton = CreateFrame('CheckButton', 'SendMailCODButton')
@@ -130,7 +132,7 @@ local function runFill()                                     -- confirmations ar
     for _ = 1, 50 do if not M.Filling() then break end; event('MAIL_SEND_INFO_UPDATE') end
     assert(not M.Filling(), 'fill finished')
 end
-local function clearMail() for k in pairs(attached) do attached[k] = nil end; resetBags(); SendMailNameEditBox:SetText('') end
+local function clearMail() for k in pairs(attached) do attached[k] = nil end; resetBags(); SendMailNameEditBox:SetText(''); SendMailSubjectEditBox:SetText('') end
 
 check('registers as the NgcFarm module "mailer" with the Mailer icon', function()
     assert(registered and registered.id == 'mailer' and registered.name == 'Mailer' and registered.Build and registered.OnShow)
@@ -261,6 +263,7 @@ check('Fill Mail: Send Mail tab, banker, stacks attached one per confirmation; n
     assert(M.Filling() and attachedCount() == 1, 'one at a time, waiting for the event')
     assert(f.fill.enabledFlag == false and f.fill.text == 'Filling…')
     assert(tabClicked == 2 and SendMailNameEditBox.text == 'Bankalt')
+    assert(SendMailSubjectEditBox.text == 'NgcFarm 25.11.2026', tostring(SendMailSubjectEditBox.text))
     runFill()
     assert(attachedCount() == 4, 'linen x2, silk, silverleaf: ' .. attachedCount())
     for _, a in pairs(attached) do assert(not (a.bag == 1 and a.slot == 1), 'ignored leather not attached') end
@@ -344,6 +347,27 @@ check('an attachment never confirmed: counted after the timeout, the fill goes o
     assert(not M.Filling(), 'finished')
     assert(M.message:find('1 stack could not be attached', 1, true) and attachedCount() == 4, M.message)
     C_Timer = nil
+    clearMail()
+end)
+
+check('subject: written only when the player has not typed one', function()
+    clearMail()
+    SendMailSubjectEditBox:SetText('For the guild bank')
+    M.Fill(); runFill()
+    assert(SendMailSubjectEditBox.text == 'For the guild bank', 'typed subject kept')
+    clearMail()
+    -- the game put the attached item's name there (attached by hand before Fill Mail)
+    bags[0][1].locked = true; attached[1] = {bag = 0, slot = 1, id = 2589}
+    SendMailSubjectEditBox:SetText('Linen Cloth')
+    M.Fill(); runFill()
+    assert(SendMailSubjectEditBox.text == 'NgcFarm 25.11.2026', 'item-name subject replaced')
+    clearMail()
+    SendMailSubjectEditBox:SetText('NgcFarm 24.11.2026')
+    M.Fill(); runFill()
+    assert(SendMailSubjectEditBox.text == 'NgcFarm 25.11.2026', 'an earlier Mailer subject gets today')
+    SendMailSubjectEditBox:SetText('Linen'); SendMailNameEditBox:SetText('Someoneelse')
+    M.Fill()
+    assert(SendMailSubjectEditBox.text == 'Linen', 'nothing touched when Fill Mail stops')
     clearMail()
 end)
 
