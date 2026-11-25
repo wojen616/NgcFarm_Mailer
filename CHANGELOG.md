@@ -1,5 +1,17 @@
 # NgcFarm Mailer changelog
 
+## 0.3.0 (2026-11-25)
+- Banker and ignored items per character (0.2.0 data moves to the first character); banker as
+  `Name` or `Name-Realm`, checked, with a message for a bad name.
+- Frame: the mailbox's current size on every opening; left of the mailbox when the right side has
+  no room; clamped to the screen.
+- Items: reagent bag when the client has one; quest items (bind type) and conjured items left out;
+  locked slots left out; item data loaded on demand.
+- Fill Mail: one stack at a time, confirmed by MAIL_SEND_INFO_UPDATE / ITEM_LOCK_CHANGED (timeout 2 s);
+  keeps existing attachments; stops on another recipient, gold, COD, an item on the cursor, or when
+  the mailbox closes. Never sends.
+- Ignored tab: Restore button.
+
 ## 0.2.0 (2026-11-25)
 - Mailer frame beside the mailbox (same size, NgcFarm look), opened by the mailbox tab.
 - Items tab: mailable items from all bags incl. profession bags, grouped per item.

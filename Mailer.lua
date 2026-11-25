@@ -1,11 +1,13 @@
 local _, ns = ...
--- NgcFarm Mailer: an NgcFarm module (sidebar -> Modules -> Mailer) for sending farmed
--- goods to a "banker" character.
+-- NgcFarm Mailer: an NgcFarm module (sidebar -> Modules -> Mailer) that prepares mail with
+-- items for your "banker" character.
 --  * the NgcFarm tab pinned to the mailbox toggles the Mailer frame (same size as the mailbox)
---  * the frame lists the mailable items in your bags (profession bags too); the red x ignores one
---  * "Fill mail" switches to Send Mail, enters the banker and attaches the stacks (you press Send)
---  * ignored items have their own tab, here and on the module page; x there brings them back
-local Mailer = {VERSION = '0.2.0'}
+--  * Items: the mailable items in your bags (profession / reagent bags too); the red x ignores one
+--  * Fill Mail: Send Mail tab, banker as recipient, stacks attached one at a time (confirmed by
+--    the mail events); it never sends
+--  * Ignored: its own tab here and on the module page (same data); Restore brings an item back
+-- Banker and ignored items are kept per character in NgcFarmDB.modules.mailer.chars["Name-Realm"].
+local Mailer = {VERSION = '0.3.0'}
 ns.Mailer = Mailer
 _G.NgcFarmMailer = Mailer
 
@@ -15,7 +17,8 @@ local LOGO = MEDIA .. 'mailer_logo'         -- the same, 128 px, for the frame h
 local WHITE = 'Interface\\Buttons\\WHITE8X8'
 local API = _G.NgcFarmAPI
 local ROW = 22
-local GOLD_HEX = 'd9a16b'
+local GOLD_HEX, GREEN_HEX, DIM_HEX = 'd9a16b', '8bd5ab', '8f8f94'
+local ATTACH_TIMEOUT = 2                    -- seconds to wait for an attachment to be confirmed
 local DEFAULT_THEME = {bg = {.055, .055, .06, .97}, card = {.11, .11, .12, 1}, line = {.2, .2, .22, 1},
     control = {.13, .13, .14, 1}, controlEdge = {.27, .27, .29, 1}, text = {.92, .92, .92}, dim = {.58, .58, .6},
     accent = {.85, .63, .42}}
@@ -28,6 +31,7 @@ local function ui() return API and API.UI or {} end
 local function theme() return ui().THEME or DEFAULT_THEME end
 local function gold() return ui().GOLD or theme().accent or DEFAULT_THEME.accent end
 local function trim(s) return type(s) == 'string' and (s:gsub('^%s+', ''):gsub('%s+$', '')) or '' end
+local function plural(n, word) return ('%d %s%s'):format(n, word, n == 1 and '' or 's') end
 
 local function skin(f, bg, edge)
     if ui().skin then return ui().skin(f, bg, edge) end
@@ -51,36 +55,93 @@ end
 local function setEnabled(b, on)
     if type(b.SetEnabled) == 'function' then b:SetEnabled(on and true or false)
     elseif on then try(b, 'Enable') else try(b, 'Disable') end
-    b.enabled = on and true or false
 end
-local function tooltipFor(owner, link, name, extra)
-    if not GameTooltip then return end
-    GameTooltip:SetOwner(owner, 'ANCHOR_RIGHT')
-    if link and type(GameTooltip.SetHyperlink) == 'function' then GameTooltip:SetHyperlink(link) else GameTooltip:SetText(name or '') end
-    if extra then GameTooltip:AddLine(extra, .58, .58, .6, true) end
-    GameTooltip:Show()
-end
+local function place(widget, ...) try(widget, 'ClearAllPoints'); widget:SetPoint(...) end
+local function after(seconds, fn) if C_Timer and C_Timer.After then C_Timer.After(seconds, fn); return true end end
 
--- Saved data (NgcFarmDB.modules.mailer): banker, ignored[itemID] = {name, link, icon}, frameOpen.
+---------------------------------------------------------------------------------------------
+-- Saved data. NgcFarmDB is shared by the account and NgcFarm has no per-character settings,
+-- so banker and ignored items are kept per character.
+---------------------------------------------------------------------------------------------
+local function realm()
+    local r = (GetNormalizedRealmName and GetNormalizedRealmName()) or (GetRealmName and GetRealmName()) or ''
+    return (r:gsub('%s+', ''))
+end
+local function moduleDB()
+    local m = API and API.DB('mailer') or Mailer._db
+    if not m then m = {}; Mailer._db = m end
+    if type(m.chars) ~= 'table' then m.chars = {} end
+    return m
+end
+local scratch = {ignored = {}}              -- before the character name is known
 local function db()
-    local d = API and API.DB('mailer') or Mailer._db
-    if not d then d = {}; Mailer._db = d end
-    if type(d.ignored) ~= 'table' then d.ignored = {} end
-    return d
+    local m = moduleDB()
+    local name = UnitName and UnitName('player')
+    if not name or name == '' or name == UNKNOWNOBJECT then return scratch, m end
+    local key = name .. '-' .. realm()
+    local c = m.chars[key]
+    if type(c) ~= 'table' then
+        c = {}
+        m.chars[key] = c
+        -- 0.2.0 kept one banker / ignore list for the account: it goes to the first character.
+        if m.banker ~= nil or type(m.ignored) == 'table' then
+            c.banker, c.ignored = m.banker, m.ignored
+            m.banker, m.ignored = nil, nil
+        end
+    end
+    if type(c.ignored) ~= 'table' then c.ignored = {} end
+    return c, m
 end
 Mailer.DB = db
+
+-- Character names: "Name" (this realm) or "Name-Realm". Realm spaces are dropped, like the game does.
+function Mailer.ParseName(text)
+    local s = trim(text)
+    if s == '' then return nil end
+    local name, r = s:match('^([^%-]+)%-(.*)$')
+    name = trim(name or s)
+    if name == '' or name:find('[%s%d%p]') then return nil, 'A character name has letters only.' end
+    if r then
+        r = r:gsub('%s+', '')
+        if r == '' then return nil, 'Add the realm after the dash, or remove the dash.' end
+        return name .. '-' .. r
+    end
+    return name
+end
+local function splitName(s)
+    local n, r = s:match('^([^%-]+)%-(.+)$')
+    return (n or s):lower(), (r or realm()):gsub('%s+', ''):lower()
+end
+function Mailer.SameCharacter(a, b)
+    if trim(a) == '' or trim(b) == '' then return false end
+    local an, ar = splitName(trim(a))
+    local bn, br = splitName(trim(b))
+    return an == bn and ar == br
+end
 
 function Mailer.Banker()
     local b = trim(db().banker)
     return b ~= '' and b or nil
 end
-function Mailer.SetBanker(name)
-    local b = trim(name)
-    db().banker = b ~= '' and b or nil
+function Mailer.SetBanker(text)
+    local name, err = Mailer.ParseName(text)
+    if err then Mailer.bankerError = err; Mailer.RefreshAll(); return false, err end
+    Mailer.bankerError = nil
+    db().banker = name
     Mailer.RefreshAll()
+    return true
 end
 
--- Bags 0..4: the backpack and the four bag slots (profession bags sit in those too).
+---------------------------------------------------------------------------------------------
+-- Bags: the backpack, the bag slots (profession bags sit there too) and the reagent bag when
+-- the client has one. The bank is never read.
+---------------------------------------------------------------------------------------------
+function Mailer.Bags()
+    local list, n = {}, NUM_BAG_SLOTS or 4
+    for bag = 0, n do list[#list + 1] = bag end
+    for i = 1, NUM_REAGENTBAG_SLOTS or 0 do list[#list + 1] = n + i end
+    return list
+end
 local function numSlots(bag)
     if C_Container and C_Container.GetContainerNumSlots then return C_Container.GetContainerNumSlots(bag) or 0 end
     return GetContainerNumSlots and GetContainerNumSlots(bag) or 0
@@ -103,21 +164,28 @@ local function pickup(bag, slot)
     if C_Container and C_Container.PickupContainerItem then return C_Container.PickupContainerItem(bag, slot) end
     if PickupContainerItem then return PickupContainerItem(bag, slot) end
 end
+local function requestItem(id)
+    if C_Item and C_Item.RequestLoadItemDataByID then pcall(C_Item.RequestLoadItemDataByID, id) end
+end
+local function itemIcon(id)
+    if C_Item and C_Item.GetItemIconByID then return C_Item.GetItemIconByID(id) end
+    if GetItemIcon then return GetItemIcon(id) end
+end
 
--- Hidden tooltip, read only when the client does not say whether a slot is bound, and once per
--- item id to spot items that can never be mailed (quest items, conjured items).
+-- Hidden tooltip: once per item id for things the API does not say (conjured, quest item), and
+-- per slot when the client does not report whether the slot is bound.
 local scanTip
 local function tooltipFlags(bag, slot)
     if not scanTip then
-        if not CreateFrame then return nil end
+        if not CreateFrame then return {} end
         scanTip = CreateFrame('GameTooltip', 'NgcFarmMailerScanTip', nil, 'GameTooltipTemplate')
     end
-    if type(scanTip.SetBagItem) ~= 'function' then return nil end
+    if type(scanTip.SetBagItem) ~= 'function' then return {} end
     try(scanTip, 'SetOwner', WorldFrame or UIParent, 'ANCHOR_NONE')
     try(scanTip, 'ClearLines')
     scanTip:SetBagItem(bag, slot)
     local flags = {}
-    for i = 2, math.min(6, try(scanTip, 'NumLines') or 0) do
+    for i = 2, math.min(8, try(scanTip, 'NumLines') or 0) do
         local fs = _G['NgcFarmMailerScanTipTextLeft' .. i]
         local t = fs and fs:GetText()
         if t then
@@ -127,7 +195,9 @@ local function tooltipFlags(bag, slot)
     end
     return flags
 end
-local neverMail = {}    -- itemID -> true/false (quest / conjured), checked once per session
+
+local neverMail = {}                    -- itemID -> true/false, found once per session
+-- true: can be mailed; false: cannot; nil: item data not loaded yet (asked for, list refreshes)
 local function mailable(bag, slot, it)
     if it.bound then return false end
     if C_Item and C_Item.IsBound and ItemLocation and ItemLocation.CreateFromBagAndSlot then
@@ -135,64 +205,72 @@ local function mailable(bag, slot, it)
         if ok and bound then return false end
     end
     local never = neverMail[it.itemID]
+    if never == nil and GetItemInfo then
+        local info = {GetItemInfo(it.itemID)}
+        if not info[1] then requestItem(it.itemID); return nil end
+        -- bindType 1 = bind on pickup (soulbound in bags), 4 = quest item: never mailable.
+        if info[14] == 1 or info[14] == 4 then never = true end
+    end
     if never == nil or it.bound == nil then
-        local flags = tooltipFlags(bag, slot) or {}
+        local flags = tooltipFlags(bag, slot)
         if it.bound == nil and flags.bound then return false end
-        if never == nil then never = flags.never and true or false; neverMail[it.itemID] = never end
+        if never == nil then never = flags.never and true or false end
+        neverMail[it.itemID] = never
     end
     return not never
 end
 
-local function nameOf(e)
-    local n = e.link and e.link:match('%[(.-)%]')
-    if not n and GetItemInfo then n = GetItemInfo(e.id) end
-    return n or ('item ' .. tostring(e.id))
+local function nameOf(id, link)
+    local n = link and link:match('%[(.-)%]')
+    if not n and GetItemInfo then n = GetItemInfo(id) end
+    if not n then requestItem(id) end
+    return n or ('item ' .. tostring(id))
 end
 
--- Mailable items grouped by item id (sorted: best quality first, then name), and the stacks
--- that Fill mail may attach (not ignored).
+-- Mailable items, not ignored, grouped by item id (best quality first, then name), and the
+-- real stacks Fill Mail may attach. Locked slots (in the mail, being moved) are left out.
 function Mailer.Scan()
-    local d = db()
-    local byId, order, stacks = {}, {}, {}
-    for bag = 0, NUM_BAG_SLOTS or 4 do
+    local ignored = db().ignored
+    local byId, order, stacks, attached, loading = {}, {}, {}, 0, 0
+    for _, bag in ipairs(Mailer.Bags()) do
         for slot = 1, numSlots(bag) do
             local it = slotInfo(bag, slot)
-            if it and it.itemID and mailable(bag, slot, it) then
-                local e = byId[it.itemID]
-                if not e then
-                    e = {id = it.itemID, link = it.link, icon = it.icon, quality = it.quality, count = 0, stacks = 0}
-                    byId[it.itemID] = e; order[#order + 1] = e
-                end
-                e.count = e.count + (it.count or 1); e.stacks = e.stacks + 1
-                e.link = e.link or it.link; e.icon = e.icon or it.icon
-                if not d.ignored[it.itemID] then
-                    stacks[#stacks + 1] = {bag = bag, slot = slot, id = it.itemID, locked = it.locked}
+            if it and it.itemID then
+                local ok = mailable(bag, slot, it)
+                if ok == nil then
+                    loading = loading + 1
+                elseif ok and it.locked then
+                    attached = attached + 1
+                elseif ok and not ignored[it.itemID] then
+                    local e = byId[it.itemID]
+                    if not e then
+                        e = {id = it.itemID, link = it.link, icon = it.icon, quality = it.quality, count = 0, stacks = 0}
+                        byId[it.itemID] = e; order[#order + 1] = e
+                    end
+                    e.count = e.count + (it.count or 1); e.stacks = e.stacks + 1
+                    e.link = e.link or it.link; e.icon = e.icon or it.icon
+                    stacks[#stacks + 1] = {bag = bag, slot = slot, id = it.itemID}
+                elseif ok and type(ignored[it.itemID]) == 'table' then
+                    local v = ignored[it.itemID]             -- keep the saved name / icon current
+                    v.link = it.link or v.link; v.icon = it.icon or v.icon; v.name = nameOf(it.itemID, it.link)
                 end
             end
         end
     end
-    local list = {}
-    for _, e in ipairs(order) do
-        e.name = nameOf(e)
-        local ign = d.ignored[e.id]
-        if ign then
-            ign.name, ign.link, ign.icon = e.name, e.link or ign.link, e.icon or ign.icon   -- keep it current
-        else
-            list[#list + 1] = e
-        end
-    end
-    table.sort(list, function(a, b)
+    for _, e in ipairs(order) do e.name = nameOf(e.id, e.link) end
+    table.sort(order, function(a, b)
         if (a.quality or 1) ~= (b.quality or 1) then return (a.quality or 1) > (b.quality or 1) end
         return a.name < b.name
     end)
-    return list, stacks
+    return order, stacks, {locked = attached, loading = loading}
 end
 
 function Mailer.IgnoredList()
     local out = {}
     for id, v in pairs(db().ignored) do
-        if type(v) ~= 'table' then v = {} end
-        out[#out + 1] = {id = id, name = v.name or ('item ' .. tostring(id)), link = v.link, icon = v.icon}
+        if type(v) ~= 'table' then v = {}; db().ignored[id] = v end
+        if not v.name or v.name:find('^item ') then v.name = nameOf(id, v.link) end
+        out[#out + 1] = {id = id, name = v.name, link = v.link, icon = v.icon or itemIcon(id)}
     end
     table.sort(out, function(a, b) return a.name < b.name end)
     return out
@@ -207,112 +285,239 @@ function Mailer.Unignore(id)
     Mailer.RefreshAll()
 end
 
--- Fill mail: Send Mail tab, banker as the recipient, then non-ignored stacks into the free
--- attachment slots. It does not send; the player checks and presses Send.
+---------------------------------------------------------------------------------------------
+-- Fill Mail. It checks the draft first (another recipient, gold or COD: stop), then attaches
+-- one stack at a time into a free attachment slot and waits for the mail events to confirm it
+-- before the next one. Closing the mailbox stops it. It never sends.
+---------------------------------------------------------------------------------------------
+local fill
+local function freeAttachSlot()
+    for i = 1, ATTACHMENTS_MAX_SEND or 12 do
+        if not (GetSendMailItem and GetSendMailItem(i)) then return i end
+    end
+end
+local function freeAttachCount()
+    local n = 0
+    for i = 1, ATTACHMENTS_MAX_SEND or 12 do
+        if not (GetSendMailItem and GetSendMailItem(i)) then n = n + 1 end
+    end
+    return n
+end
+local function draftMoney()
+    if SendMailMoney and MoneyInputFrame_GetCopper then return tonumber(MoneyInputFrame_GetCopper(SendMailMoney)) or 0 end
+    if GetSendMailMoney then return tonumber(GetSendMailMoney()) or 0 end
+    return 0
+end
+local function draftCOD()
+    if SendMailCODButton and try(SendMailCODButton, 'GetChecked') then return true end
+    return GetSendMailCOD and (tonumber(GetSendMailCOD()) or 0) > 0 or false
+end
+local function cursorBusy() return CursorHasItem and CursorHasItem() and true or false end
+
+function Mailer.Filling() return fill ~= nil end
+
+local function say(msg)
+    Mailer.message = msg
+    Mailer.RefreshFrame()
+end
+
 function Mailer.Fill()
+    if fill then return false, 'Fill Mail is still attaching items.' end
     local banker = Mailer.Banker()
-    if not banker then return false, 'Set your banker first: NgcFarm → Modules → Mailer.' end
+    if not banker then return false, 'No banker set. Enter one in NgcFarm → Modules → Mailer.' end
     if not Mailer.mailboxOpen then return false, 'Open a mailbox first.' end
     local me = UnitName and UnitName('player')
-    if me and banker:lower() == me:lower() then return false, 'You are the banker. Log in to another character to mail.' end
+    if me and Mailer.SameCharacter(banker, me) then return false, 'This character is the banker. Log in to another one to mail.' end
+    if cursorBusy() then return false, 'Put down the item on your cursor first.' end
     if not (SendMailFrame and try(SendMailFrame, 'IsShown')) then
         if type(MailFrameTab_OnClick) == 'function' then MailFrameTab_OnClick(nil, 2)
         elseif MailFrameTab2 then try(MailFrameTab2, 'Click') end
     end
-    if SendMailNameEditBox then SendMailNameEditBox:SetText(banker) end
-    if CursorHasItem and CursorHasItem() and ClearCursor then ClearCursor() end
-    local _, stacks = Mailer.Scan()
-    local free = {}
-    for i = 1, ATTACHMENTS_MAX_SEND or 12 do
-        if not (GetSendMailItem and GetSendMailItem(i)) then free[#free + 1] = i end
+    local box = SendMailNameEditBox
+    local to = trim(box and box:GetText())
+    if to ~= '' and not Mailer.SameCharacter(to, banker) then
+        return false, ('This mail is for %s, not your banker. Send it or clear the recipient first.'):format(to)
     end
-    local added, left = 0, 0
-    for _, s in ipairs(stacks) do
-        if not s.locked then                                    -- locked = already attached / moving
-            if added < #free and ClickSendMailItemButton then
-                added = added + 1
-                pickup(s.bag, s.slot)
-                ClickSendMailItemButton(free[added])
-            else
-                left = left + 1
+    if draftCOD() then return false, 'This mail has COD set. Send it or clear COD first.' end
+    if draftMoney() > 0 then return false, 'This mail has gold in it. Send it or clear the gold first.' end
+    if to == '' and box then box:SetText(banker) end
+    local free = freeAttachCount()
+    if free == 0 then return true, 'The mail is full. Send it, then press Fill Mail again.', 0 end
+    local _, stacks = Mailer.Scan()
+    if #stacks == 0 then return true, 'Nothing to attach.', 0 end
+    fill = {queue = stacks, banker = banker, added = 0, failed = 0, total = math.min(free, #stacks), token = 0}
+    Mailer.message = ('Attaching 0/%d…'):format(fill.total)
+    Mailer.Step()
+    return true, nil, 'started'          -- progress and result go to the status line
+end
+
+function Mailer.FinishFill(reason)
+    local s = fill
+    if not s then return end
+    fill = nil
+    local msg
+    if reason == 'closed' or reason == 'cursor' then
+        msg = ('Fill Mail stopped: %s (%s attached).'):format(reason == 'closed' and 'the mailbox was closed'
+            or 'an item is on your cursor', plural(s.added, 'stack'))
+    elseif s.added == 0 then
+        msg = s.failed > 0 and 'No item could be attached.' or 'Nothing to attach.'
+    else
+        msg = ('Attached %s for |cff%s%s|r. Check the mail and press Send.'):format(plural(s.added, 'stack'), GOLD_HEX, s.banker)
+    end
+    local left = #s.queue
+    if not reason and left > 0 then msg = msg .. (' %d more: send, then Fill Mail again.'):format(left) end
+    if s.failed > 0 then msg = msg .. (' %s could not be attached.'):format(plural(s.failed, 'stack')) end
+    say(msg)
+end
+
+function Mailer.Step()
+    local s = fill
+    if not s then return end
+    s.wait = nil
+    if not Mailer.mailboxOpen then return Mailer.FinishFill('closed') end
+    if cursorBusy() then return Mailer.FinishFill('cursor') end
+    local slot = freeAttachSlot()
+    while true do
+        if not slot or #s.queue == 0 then return Mailer.FinishFill() end
+        local q = table.remove(s.queue, 1)
+        local it = slotInfo(q.bag, q.slot)
+        -- The bags may have changed since the scan: only the same, free, still allowed item.
+        if it and it.itemID == q.id and not it.locked and not db().ignored[q.id] then
+            pickup(q.bag, q.slot)
+            if cursorBusy() then
+                if ClickSendMailItemButton then ClickSendMailItemButton(slot) end
+                if cursorBusy() then
+                    if ClearCursor then ClearCursor() end         -- refused (e.g. not mailable)
+                    s.failed = s.failed + 1
+                else
+                    s.wait, s.token = slot, s.token + 1
+                    local token = s.token
+                    say(('Attaching %d/%d…'):format(s.added + 1, s.total))
+                    after(ATTACH_TIMEOUT, function()
+                        if fill == s and s.wait and s.token == token then Mailer.Confirm(true) end
+                    end)
+                    return
+                end
             end
         end
     end
-    if CursorHasItem and CursorHasItem() and ClearCursor then ClearCursor() end
-    if added == 0 then
-        if #free == 0 then return true, 'The mail is full. Press Send, then Fill mail again.', 0, left end
-        return true, 'Nothing to attach.', 0, 0
-    end
-    local msg = ('Attached %d stack%s for |cff%s%s|r. Check it and press Send.'):format(added, added == 1 and '' or 's', GOLD_HEX, banker)
-    if left > 0 then msg = msg .. (' %d more: Fill mail again after sending.'):format(left) end
-    return true, msg, added, left
 end
 
--- A scrolling list of item rows (manual rows; mouse wheel scrolls). mode 'items' or 'ignored'.
-local function makeList(parent, x, y, w, h)
-    local T = theme()
-    local L = CreateFrame('Frame', nil, parent)
-    L:SetPoint('TOPLEFT', x, y); L:SetSize(w, h)
-    L.rows, L.offset, L.data, L.mode = {}, 0, {}, 'items'
-    local n = math.max(1, math.floor(h / ROW))
-    L.visible = n
-    for i = 1, n do
-        local r = CreateFrame('Button', nil, L)
-        r:SetPoint('TOPLEFT', 0, -(i - 1) * ROW); r:SetSize(w - 8, ROW)
-        local bg = r:CreateTexture(nil, 'BACKGROUND'); try(bg, 'SetAllPoints')
-        try(bg, 'SetColorTexture', 1, 1, 1, i % 2 == 0 and .03 or 0)
-        try(r, 'SetHighlightTexture', WHITE)
-        local hl = try(r, 'GetHighlightTexture'); if hl then try(hl, 'SetVertexColor', 1, 1, 1, .06) end
-        r.icon = r:CreateTexture(nil, 'ARTWORK'); r.icon:SetSize(18, 18); r.icon:SetPoint('LEFT', 4, 0)
-        try(r.icon, 'SetTexCoord', .07, .93, .07, .93)
-        r.name = label(r, '', 28, -5, w - 110, 12); try(r.name, 'SetWordWrap', false); try(r.name, 'SetHeight', 14)
-        r.count = label(r, '', w - 92, -5, 56, 12); try(r.count, 'SetJustifyH', 'RIGHT')
-        try(r.count, 'SetTextColor', T.dim[1], T.dim[2], T.dim[3])
-        local x2 = CreateFrame('Button', nil, r)
-        x2:SetSize(18, 18); x2:SetPoint('RIGHT', r, 'RIGHT', -2, 0)
-        x2.text = label(x2, '|cffff3b3bx|r', 5, -1, 12, 14)
-        try(x2, 'SetHighlightTexture', WHITE)
-        local xh = try(x2, 'GetHighlightTexture'); if xh then try(xh, 'SetVertexColor', 1, .2, .2, .15) end
-        x2:SetScript('OnClick', function()
-            local e = r.data
-            if not e then return end
-            if L.mode == 'items' then Mailer.Ignore(e) else Mailer.Unignore(e.id) end
-            if GameTooltip then try(GameTooltip, 'Hide') end
-        end)
-        x2:SetScript('OnEnter', function(self)
-            if not GameTooltip then return end
-            GameTooltip:SetOwner(self, 'ANCHOR_RIGHT')
-            GameTooltip:SetText(L.mode == 'items' and 'Ignore this item' or 'Stop ignoring')
-            GameTooltip:AddLine(L.mode == 'items' and 'The Mailer will leave it in your bags. See the Ignored tab.'
-                or 'It goes back on the Mailer list.', 1, 1, 1, true)
-            GameTooltip:Show()
-        end)
-        x2:SetScript('OnLeave', function() if GameTooltip then GameTooltip:Hide() end end)
-        r.x = x2
-        r:SetScript('OnEnter', function(self) if self.data then tooltipFor(self, self.data.link, self.data.name) end end)
-        r:SetScript('OnLeave', function() if GameTooltip then GameTooltip:Hide() end end)
-        r:Hide()
-        L.rows[i] = r
+-- Called on mail / lock events (and once on timeout): the next stack once the slot is filled.
+function Mailer.Confirm(timeout)
+    local s = fill
+    if not (s and s.wait) then return end
+    if GetSendMailItem and GetSendMailItem(s.wait) then
+        s.added = s.added + 1
+        Mailer.Step()
+    elseif timeout then
+        s.failed = s.failed + 1
+        Mailer.Step()
     end
-    L.empty = label(L, '', 6, -8, w - 12, 12); try(L.empty, 'SetTextColor', T.dim[1], T.dim[2], T.dim[3])
-    L.track = L:CreateTexture(nil, 'BACKGROUND'); L.track:SetSize(3, h); L.track:SetPoint('TOPRIGHT', 0, 0)
+end
+
+---------------------------------------------------------------------------------------------
+-- A scrolling list of item rows (manual rows, mouse wheel). mode 'items' (red x = ignore) or
+-- 'ignored' (Restore).
+---------------------------------------------------------------------------------------------
+local function newRow(L, i)
+    local T = theme()
+    local r = CreateFrame('Button', nil, L)
+    place(r, 'TOPLEFT', 0, -(i - 1) * ROW)
+    local bg = r:CreateTexture(nil, 'BACKGROUND'); try(bg, 'SetAllPoints')
+    try(bg, 'SetColorTexture', 1, 1, 1, i % 2 == 0 and .03 or 0)
+    try(r, 'SetHighlightTexture', WHITE)
+    local hl = try(r, 'GetHighlightTexture'); if hl then try(hl, 'SetVertexColor', 1, 1, 1, .06) end
+    r.icon = r:CreateTexture(nil, 'ARTWORK'); r.icon:SetSize(18, 18); place(r.icon, 'LEFT', 4, 0)
+    try(r.icon, 'SetTexCoord', .07, .93, .07, .93)
+    r.name = label(r, '', 28, -5, 100, 12); try(r.name, 'SetWordWrap', false); try(r.name, 'SetHeight', 14)
+    r.count = label(r, '', 0, -5, 54, 12); try(r.count, 'SetJustifyH', 'RIGHT')
+    try(r.count, 'SetTextColor', T.dim[1], T.dim[2], T.dim[3])
+    local act = CreateFrame('Button', nil, r)
+    act:SetSize(18, 18); place(act, 'RIGHT', r, 'RIGHT', -2, 0)
+    act.text = label(act, '', 0, 0, 18, 12); place(act.text, 'CENTER', act, 'CENTER', 0, 0)
+    try(act.text, 'SetJustifyH', 'CENTER')
+    try(act, 'SetHighlightTexture', WHITE)
+    local ah = try(act, 'GetHighlightTexture'); if ah then try(ah, 'SetVertexColor', 1, 1, 1, .1) end
+    act:SetScript('OnClick', function()
+        local e = r.data
+        if not e then return end
+        if GameTooltip then try(GameTooltip, 'Hide') end
+        if L.mode == 'items' then Mailer.Ignore(e) else Mailer.Unignore(e.id) end
+    end)
+    act:SetScript('OnEnter', function(self)
+        if not GameTooltip then return end
+        GameTooltip:SetOwner(self, 'ANCHOR_RIGHT')
+        GameTooltip:SetText(L.mode == 'items' and 'Ignore this item' or 'Restore')
+        GameTooltip:AddLine(L.mode == 'items' and 'Fill Mail will leave it in your bags. See the Ignored tab.'
+            or 'Back on the Mailer list when it is in your bags.', 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    act:SetScript('OnLeave', function() if GameTooltip then GameTooltip:Hide() end end)
+    r.action = act
+    r:SetScript('OnEnter', function(self)
+        local e = self.data
+        if not (e and GameTooltip) then return end
+        GameTooltip:SetOwner(self, 'ANCHOR_RIGHT')
+        GameTooltip:SetHyperlink(e.link or ('item:' .. e.id))
+        GameTooltip:Show()
+    end)
+    r:SetScript('OnLeave', function() if GameTooltip then GameTooltip:Hide() end end)
+    r:Hide()
+    return r
+end
+
+local function layoutRow(r, w, mode)
+    local actW = mode == 'items' and 18 or 60
+    r:SetSize(w - 8, ROW)
+    r.action:SetWidth(actW); try(r.action.text, 'SetWidth', actW)
+    r.action.text:SetText(mode == 'items' and '|cffff3b3bx|r' or ('|cff%sRestore|r'):format(GREEN_HEX))
+    local countX = w - 8 - actW - 8 - 54
+    try(r.name, 'SetWidth', math.max(40, countX - 32))
+    place(r.count, 'TOPLEFT', countX, -5)
+end
+
+local function makeList(parent, x, y, w, h)
+    local L = CreateFrame('Frame', nil, parent)
+    place(L, 'TOPLEFT', x, y)
+    L.rows, L.offset, L.data, L.mode = {}, 0, {}, 'items'
+    L.empty = label(L, '', 6, -8, w - 12, 12)
+    local T, g = theme(), gold()
+    try(L.empty, 'SetTextColor', T.dim[1], T.dim[2], T.dim[3])
+    L.track = L:CreateTexture(nil, 'BACKGROUND'); place(L.track, 'TOPRIGHT', 0, 0)
     try(L.track, 'SetColorTexture', 1, 1, 1, .06)
-    L.thumb = L:CreateTexture(nil, 'ARTWORK'); L.thumb:SetSize(3, h)
-    local g = gold(); try(L.thumb, 'SetColorTexture', g[1], g[2], g[3], .8)
+    L.thumb = L:CreateTexture(nil, 'ARTWORK')
+    try(L.thumb, 'SetColorTexture', g[1], g[2], g[3], .8)
     try(L, 'EnableMouseWheel', true)
     L:SetScript('OnMouseWheel', function(self, delta) self.offset = self.offset - (delta or 0) * 3; self:Paint() end)
+    function L:Resize(width, height)
+        self.w, self.h = width, height
+        self:SetSize(width, height)
+        self.visible = math.max(1, math.floor(height / ROW))
+        for i = 1, self.visible do self.rows[i] = self.rows[i] or newRow(self, i) end
+        for i = self.visible + 1, #self.rows do self.rows[i]:Hide() end
+        self.track:SetSize(3, height); self.thumb:SetWidth(3)
+        try(self.empty, 'SetWidth', width - 12)
+        self.layoutMode = nil
+        self:Paint()
+    end
     function L:SetData(data, mode, emptyText)
         self.data, self.mode, self.emptyText = data or {}, mode or self.mode, emptyText
         self:Paint()
     end
     function L:Paint()
+        if not self.visible then return end
+        if self.layoutMode ~= self.mode then
+            for i = 1, self.visible do layoutRow(self.rows[i], self.w, self.mode) end
+            self.layoutMode = self.mode
+        end
         local total = #self.data
         self.offset = math.max(0, math.min(self.offset, total - self.visible))
-        for i, r in ipairs(self.rows) do
-            local e = self.data[self.offset + i]
+        for i = 1, self.visible do
+            local r, e = self.rows[i], self.data[self.offset + i]
             r.data = e
             if e then
-                try(r.icon, 'SetTexture', e.icon or (GetItemIcon and GetItemIcon(e.id)) or 'Interface\\Icons\\INV_Misc_QuestionMark')
+                try(r.icon, 'SetTexture', e.icon or itemIcon(e.id) or 'Interface\\Icons\\INV_Misc_QuestionMark')
                 r.name:SetText(e.link and e.link:gsub('[%[%]]', '') or e.name)
                 r.count:SetText(self.mode == 'items' and ('x' .. (e.count or 1)) or '')
                 r:Show()
@@ -322,14 +527,15 @@ local function makeList(parent, x, y, w, h)
         end
         self.empty:SetText(total == 0 and (self.emptyText or '') or '')
         if total > self.visible then
-            local th = math.max(16, h * self.visible / total)
-            self.thumb:SetHeight(th); self.thumb:ClearAllPoints()
-            self.thumb:SetPoint('TOPRIGHT', 0, -(h - th) * self.offset / (total - self.visible))
+            local th = math.max(16, self.h * self.visible / total)
+            self.thumb:SetHeight(th)
+            place(self.thumb, 'TOPRIGHT', 0, -(self.h - th) * self.offset / (total - self.visible))
             self.thumb:Show(); self.track:Show()
         else
             self.thumb:Hide(); self.track:Hide()
         end
     end
+    L:Resize(w, h)
     return L
 end
 Mailer.MakeList = makeList
@@ -339,66 +545,96 @@ local function paintTab(b, active)
     skin(b, active and T.card or T.control, active and {g[1], g[2], g[3], 1} or T.controlEdge)
     local fs = try(b, 'GetFontString')
     if fs then try(fs, 'SetTextColor', active and g[1] or T.text[1], active and g[2] or T.text[2], active and g[3] or T.text[3]) end
-    b.active = active
 end
 
--- The Mailer frame next to the mailbox: same size as the mail window, NgcFarm look.
+---------------------------------------------------------------------------------------------
+-- The Mailer frame next to the mailbox: the mail window's current size, NgcFarm look.
+---------------------------------------------------------------------------------------------
+local function mailSize()
+    local MF = _G.MailFrame
+    local w = tonumber(try(MF, 'GetWidth')) or 0
+    local h = tonumber(try(MF, 'GetHeight')) or 0
+    return w >= 250 and w or 338, h >= 300 and h or 424
+end
+
 function Mailer.MailboxFrame()
     if Mailer.frame then return Mailer.frame end
     local MF = _G.MailFrame
     if not MF then return nil end
     local T, g = theme(), gold()
-    local w = tonumber(try(MF, 'GetWidth')) or 0; if w < 250 then w = 338 end
-    local h = tonumber(try(MF, 'GetHeight')) or 0; if h < 300 then h = 424 end
     local f = CreateFrame('Frame', 'NgcFarmMailerFrame', MF, 'BackdropTemplate')
-    f:SetSize(w, h); f:SetPoint('TOPLEFT', MF, 'TOPRIGHT', 36, 0)
     skin(f, T.bg, T.line)
     try(f, 'EnableMouse', true)
-    f.logo = f:CreateTexture(nil, 'ARTWORK'); f.logo:SetSize(26, 26); f.logo:SetPoint('TOPLEFT', 10, -8)
+    try(f, 'SetClampedToScreen', true)
+    f.logo = f:CreateTexture(nil, 'ARTWORK'); f.logo:SetSize(26, 26); place(f.logo, 'TOPLEFT', 10, -8)
     try(f.logo, 'SetTexture', LOGO)
-    f.title = label(f, 'NgcFarm Mailer', 44, -14, w - 90, 14); try(f.title, 'SetTextColor', g[1], g[2], g[3])
+    f.title = label(f, 'NgcFarm Mailer', 44, -14, 200, 14); try(f.title, 'SetTextColor', g[1], g[2], g[3])
     f.close = CreateFrame('Button', nil, f)
-    f.close:SetSize(22, 22); f.close:SetPoint('TOPRIGHT', -6, -8)
+    f.close:SetSize(22, 22); place(f.close, 'TOPRIGHT', -6, -8)
     f.close.text = label(f.close, 'x', 6, -2, 14, 16); try(f.close.text, 'SetTextColor', T.dim[1], T.dim[2], T.dim[3])
     try(f.close, 'SetHighlightTexture', WHITE)
     local ch = try(f.close, 'GetHighlightTexture'); if ch then try(ch, 'SetVertexColor', 1, 1, 1, .08) end
     f.close:SetScript('OnClick', function() Mailer.HideFrame() end)
-    f.accent = f:CreateTexture(nil, 'ARTWORK'); f.accent:SetSize(w - 2, 2); f.accent:SetPoint('TOPLEFT', 1, -40)
+    f.accent = f:CreateTexture(nil, 'ARTWORK'); place(f.accent, 'TOPLEFT', 1, -40)
     try(f.accent, 'SetColorTexture', g[1], g[2], g[3], .9)
-    f.to = label(f, '', 12, -54, w - 136, 13)
-    f.fill = button(f, 'Fill mail', w - 116, -48, 104, function()
+    f.to = label(f, '', 12, -54, 200, 13)
+    f.fill = button(f, 'Fill Mail', 0, -48, 104, function()
         local _, msg = Mailer.Fill()
-        f.msg = msg
-        Mailer.RefreshFrame()
+        if msg then say(msg) else Mailer.RefreshFrame() end
     end)
     f.tabItems = button(f, 'Items', 12, -84, 96, function() Mailer.SetView('items') end)
     f.tabIgnored = button(f, 'Ignored', 112, -84, 120, function() Mailer.SetView('ignored') end)
-    f.list = makeList(f, 10, -118, w - 20, h - 118 - 40)
-    f.status = label(f, '', 12, -(h - 30), w - 24, 12); try(f.status, 'SetTextColor', T.dim[1], T.dim[2], T.dim[3])
+    f.list = makeList(f, 10, -118, 300, 200)
+    f.status = label(f, '', 12, -300, 200, 12); try(f.status, 'SetTextColor', T.dim[1], T.dim[2], T.dim[3])
     f.view = 'items'
     f:Hide()
     Mailer.frame = f
     return f
 end
 
+-- Size and side: the mail window's size; to its right (past the tab) or, without room on the
+-- screen there, to its left. Clamped to the screen either way.
+function Mailer.Layout()
+    local f, MF = Mailer.frame, _G.MailFrame
+    if not (f and MF) then return end
+    local w, h = mailSize()
+    f:SetSize(w, h)
+    local side = 'right'
+    local scale = tonumber(try(MF, 'GetEffectiveScale')) or 1
+    local right, left = tonumber(try(MF, 'GetRight')), tonumber(try(MF, 'GetLeft'))
+    local screen = UIParent and (tonumber(try(UIParent, 'GetRight')) or 0) * (tonumber(try(UIParent, 'GetEffectiveScale')) or 1) or 0
+    if right and screen > 0 and (right + 36 + w) * scale > screen and left and (left - 4 - w) * scale >= 0 then side = 'left' end
+    if side == 'right' then place(f, 'TOPLEFT', MF, 'TOPRIGHT', 36, 0) else place(f, 'TOPRIGHT', MF, 'TOPLEFT', -4, 0) end
+    f.side = side
+    f.accent:SetSize(w - 2, 2)
+    try(f.title, 'SetWidth', w - 90)
+    try(f.to, 'SetWidth', w - 136)
+    place(f.fill, 'TOPLEFT', w - 116, -48)
+    f.list:Resize(w - 20, h - 118 - 40)
+    place(f.status, 'TOPLEFT', 12, -(h - 30)); try(f.status, 'SetWidth', w - 24)
+end
+
 function Mailer.SetView(view)
     local f = Mailer.frame
     if not f then return end
     f.view = view == 'ignored' and 'ignored' or 'items'
+    f.list.offset = 0
     Mailer.RefreshFrame()
 end
 
 function Mailer.ShowFrame()
     local f = Mailer.MailboxFrame()
     if not f then return end
-    f.msg = nil
-    f:Show(); db().frameOpen = true
+    Mailer.message = nil
+    Mailer.Layout()
+    f:Show()
+    select(2, db()).frameOpen = true
     if Mailer.tab then try(Mailer.tab, 'SetChecked', true) end
     Mailer.RefreshFrame()
 end
 function Mailer.HideFrame()
     if Mailer.frame then Mailer.frame:Hide() end
-    db().frameOpen = false
+    select(2, db()).frameOpen = false
     if Mailer.tab then try(Mailer.tab, 'SetChecked', false) end
 end
 function Mailer.ToggleFrame()
@@ -409,9 +645,10 @@ function Mailer.RefreshFrame()
     local f = Mailer.frame
     if not (f and f:IsShown()) then return end
     local banker = Mailer.Banker()
-    f.to:SetText(banker and ('To: |cff%s%s|r'):format(GOLD_HEX, banker) or '|cff8f8f94Set your banker: NgcFarm → Modules → Mailer|r')
-    setEnabled(f.fill, banker and Mailer.mailboxOpen)
-    local list, stacks = Mailer.Scan()
+    f.to:SetText(banker and ('To: |cff%s%s|r'):format(GOLD_HEX, banker) or ('|cff%sNo banker: NgcFarm → Modules → Mailer|r'):format(DIM_HEX))
+    setEnabled(f.fill, banker and Mailer.mailboxOpen and not fill)
+    f.fill:SetText(fill and 'Filling…' or 'Fill Mail')
+    local list, stacks, info = Mailer.Scan()
     local ignored = Mailer.IgnoredList()
     f.tabIgnored:SetText('Ignored (' .. #ignored .. ')')
     paintTab(f.tabItems, f.view == 'items'); paintTab(f.tabIgnored, f.view == 'ignored')
@@ -420,10 +657,15 @@ function Mailer.RefreshFrame()
     else
         f.list:SetData(ignored, 'ignored', 'No ignored items. The red x on the Items tab adds one.')
     end
-    f.status:SetText(f.msg or ('%d item%s, %d stack%s to mail'):format(#list, #list == 1 and '' or 's', #stacks, #stacks == 1 and '' or 's'))
+    local summary = ('%s, %s to mail'):format(plural(#list, 'item'), plural(#stacks, 'stack'))
+    if info.locked > 0 then summary = summary .. (', %d in the mail'):format(info.locked) end
+    if info.loading > 0 then summary = summary .. ', loading item data…' end
+    f.status:SetText(Mailer.message or summary)
 end
 
+---------------------------------------------------------------------------------------------
 -- Module page in the NgcFarm main window: Mailer (banker) and Ignored sub-tabs.
+---------------------------------------------------------------------------------------------
 function Mailer.Build(page, api)
     local U = api.UI or {}
     local T, g = theme(), gold()
@@ -434,31 +676,33 @@ function Mailer.Build(page, api)
     local main = CreateFrame('Frame', nil, page)
     main:SetPoint('TOPLEFT', 0, -84); main:SetSize(980, 520)
     page.main = main
-    local head = label(main, 'BANKER', 22, -8, 300, 12); head:SetTextColor(g[1], g[2], g[3])
+    local head = label(main, 'BANKER (THIS CHARACTER)', 22, -8, 400, 12); head:SetTextColor(g[1], g[2], g[3])
     local edit
     if U.edit then edit = U.edit(main, 22, -30, 220) else
         edit = CreateFrame('EditBox', nil, main, 'InputBoxTemplate'); edit:SetSize(220, 23); edit:SetPoint('TOPLEFT', 22, -30)
         try(edit, 'SetAutoFocus', false)
     end
-    local function save(self) Mailer.SetBanker(self:GetText()); try(self, 'ClearFocus') end
-    edit:SetScript('OnEnterPressed', save)
+    try(edit, 'SetMaxLetters', 48)
+    edit:SetScript('OnEnterPressed', function(self) Mailer.SetBanker(self:GetText()); try(self, 'ClearFocus') end)
     edit:SetScript('OnEditFocusLost', function(self) Mailer.SetBanker(self:GetText()) end)
+    edit:SetScript('OnEscapePressed', function(self) self:SetText(Mailer.Banker() or ''); try(self, 'ClearFocus') end)
     page.banker = edit
-    local hint = label(main, 'The character that receives your mail. Press Enter to save.', 256, -34, 600, 12)
+    local hint = label(main, 'Name, or Name-Realm for another realm. Press Enter to save.', 256, -34, 640, 12)
     hint:SetTextColor(T.dim[1], T.dim[2], T.dim[3])
     page.status = label(main, '', 22, -70, 960, 13)
     page.help = label(main, table.concat({
         'At a mailbox, the NgcFarm tab on the right of the mail window opens the Mailer frame:',
-        '  • it lists the items in your bags (profession bags too) that can be mailed;',
-        '  • Fill mail opens Send Mail, enters your banker and attaches up to 12 stacks; check it and press Send;',
-        '  • the red x next to an item ignores it: the Mailer leaves it in your bags (Ignored tab).',
-        'Right-click the tab to open this page.'}, '\n'), 22, -104, 960, 12)
+        '  • Items lists what in your bags (profession bags too) can be mailed; the red x ignores an item;',
+        '  • Fill Mail opens Send Mail, enters your banker and attaches stacks up to the attachment limit;',
+        '    it never sends: check the mail and press Send. It stops when the mail has another recipient, gold or COD;',
+        '  • Ignored lists the items Fill Mail leaves in your bags; Restore brings one back.',
+        'Right-click the tab to open this page. Banker and ignored items are saved per character.'}, '\n'), 22, -104, 960, 12)
     page.help:SetTextColor(T.dim[1], T.dim[2], T.dim[3])
 
     local ign = CreateFrame('Frame', nil, page)
     ign:SetPoint('TOPLEFT', 0, -84); ign:SetSize(980, 520)
     page.ignoredView = ign
-    page.ignoredHint = label(ign, 'Ignored items stay in your bags. The red x brings an item back to the Mailer list.', 22, -8, 900, 12)
+    page.ignoredHint = label(ign, 'Fill Mail leaves these items in your bags (this character). Restore brings one back.', 22, -8, 900, 12)
     page.ignoredHint:SetTextColor(T.dim[1], T.dim[2], T.dim[3])
     page.ignoredList = makeList(ign, 16, -32, 620, ROW * 16)
     ign:Hide()
@@ -472,6 +716,7 @@ function Mailer.PageView(view)
     local page = Mailer.page
     if not page then return end
     page.view = view == 'ignored' and 'ignored' or 'main'
+    page.ignoredList.offset = 0
     Mailer.Refresh()
 end
 
@@ -479,9 +724,11 @@ function Mailer.Refresh()
     local page = Mailer.page
     if not page then return end
     local banker = Mailer.Banker()
-    if page.banker and not try(page.banker, 'HasFocus') then page.banker:SetText(banker or '') end
-    page.status:SetText('Banker: ' .. (banker and ('|cff%s%s|r'):format(GOLD_HEX, banker) or '|cff8f8f94not set yet|r')
-        .. '     Mailbox: ' .. (Mailer.mailboxOpen and '|cff8bd5abopen|r' or '|cff8f8f94closed|r'))
+    if page.banker and not try(page.banker, 'HasFocus') and not Mailer.bankerError then page.banker:SetText(banker or '') end
+    local line = 'Banker: ' .. (banker and ('|cff%s%s|r'):format(GOLD_HEX, banker) or ('|cff%snot set yet|r'):format(DIM_HEX))
+        .. '     Mailbox: ' .. (Mailer.mailboxOpen and ('|cff%sopen|r'):format(GREEN_HEX) or ('|cff%sclosed|r'):format(DIM_HEX))
+    if Mailer.bankerError then line = line .. '     |cffff5555' .. Mailer.bankerError .. '|r' end
+    page.status:SetText(line)
     local ignored = Mailer.IgnoredList()
     page.tabIgnored:SetText('Ignored (' .. #ignored .. ')')
     paintTab(page.tabMain, page.view == 'main'); paintTab(page.tabIgnored, page.view == 'ignored')
@@ -498,8 +745,10 @@ function Mailer.RefreshAll()
     Mailer.RefreshFrame()
 end
 
--- The NgcFarm tab pinned to the right edge of the mailbox (like the side tabs of the
--- spellbook / professions window). Left-click: the Mailer frame; right-click: the module page.
+---------------------------------------------------------------------------------------------
+-- The NgcFarm tab pinned to the right edge of the mailbox (like the spellbook side tabs).
+-- Left-click: the Mailer frame; right-click: the module page. Created once.
+---------------------------------------------------------------------------------------------
 function Mailer.MailboxTab()
     if Mailer.tab or not _G.MailFrame then return Mailer.tab end
     local b = CreateFrame('CheckButton', 'NgcFarmMailerTab', _G.MailFrame)
@@ -534,38 +783,38 @@ end
 
 if API and API.RegisterModule then
     API.RegisterModule({id = 'mailer', name = 'Mailer', icon = ICON,
-        description = 'Mail your farmed goods to your banker character.',
+        description = 'Prepare mail with your farmed items for your banker character.',
         Build = Mailer.Build, OnShow = Mailer.Refresh})
 end
 
--- Bag changes come in bursts: refresh once, a moment later.
+-- Bag and item-data events come in bursts: refresh once, a moment later.
 local pending
 local function soon()
-    if not (Mailer.frame and Mailer.frame:IsShown()) then return end
-    if C_Timer and C_Timer.After then
-        if pending then return end
-        pending = true
-        C_Timer.After(.15, function() pending = nil; Mailer.RefreshFrame() end)
-    else
-        Mailer.RefreshFrame()
-    end
+    if not (Mailer.frame and Mailer.frame:IsShown()) and not Mailer.page then return end
+    if pending then return end
+    pending = true
+    if not after(.15, function() pending = nil; Mailer.RefreshAll() end) then pending = nil; Mailer.RefreshAll() end
 end
 
 local events = CreateFrame('Frame')
 for _, e in ipairs({'MAIL_SHOW', 'MAIL_CLOSED', 'BAG_UPDATE', 'BAG_UPDATE_DELAYED', 'ITEM_LOCK_CHANGED',
-    'MAIL_SEND_INFO_UPDATE', 'MAIL_SEND_SUCCESS', 'GET_ITEM_INFO_RECEIVED'}) do events:RegisterEvent(e) end
+    'MAIL_SEND_INFO_UPDATE', 'MAIL_SEND_SUCCESS', 'MAIL_FAILED', 'GET_ITEM_INFO_RECEIVED', 'ITEM_DATA_LOAD_RESULT'}) do
+    pcall(events.RegisterEvent, events, e)       -- an event this client does not have is skipped
+end
 events:SetScript('OnEvent', function(_, event)
     if event == 'MAIL_SHOW' then
         Mailer.mailboxOpen = true
         local tab = Mailer.MailboxTab()
         if tab then tab:Show() end
-        if db().frameOpen then Mailer.ShowFrame() end
+        if select(2, db()).frameOpen then Mailer.ShowFrame() end
         Mailer.Refresh()
     elseif event == 'MAIL_CLOSED' then
         Mailer.mailboxOpen = false
+        if fill then Mailer.FinishFill('closed') end
         Mailer.Refresh()
     else
-        if event == 'MAIL_SEND_SUCCESS' and Mailer.frame then Mailer.frame.msg = nil end
+        if (event == 'MAIL_SEND_INFO_UPDATE' or event == 'ITEM_LOCK_CHANGED') and fill then Mailer.Confirm(false) end
+        if event == 'MAIL_SEND_SUCCESS' then Mailer.message = nil end
         soon()
     end
 end)

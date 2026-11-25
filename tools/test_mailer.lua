@@ -5,6 +5,7 @@ local FM = {__index = function(_, k) return F[k] or (type(k) == 'string' and k:m
 function F:SetScript(k, v) self.scripts[k] = v end
 function F:RegisterEvent(e) self.events[e] = true end
 function F:SetSize(w, h) self.w, self.h = w, h end
+function F:SetWidth(w) self.w = w end
 function F:GetWidth() return self.w end
 function F:GetHeight() return self.h end
 function F:SetPoint(...) self.point = {...} end
@@ -16,54 +17,83 @@ function F:GetText() return self.text end
 function F:SetTexture(t) self.texture = t end
 function F:SetNormalTexture(t) self.normal = t end
 function F:SetChecked(v) self.checked = v end
+function F:GetChecked() return self.checked end
 function F:SetEnabled(v) self.enabledFlag = v end
 function F:CreateTexture() return CreateFrame('Texture', nil, self) end
 function F:CreateFontString() return CreateFrame('FontString', nil, self) end
 function F:AddLine(t) self.lines = self.lines or {}; self.lines[#self.lines + 1] = t end
+function F:GetEffectiveScale() return 1 end
+function F:GetLeft() return self.left end
+function F:GetRight() return self.right end
 function CreateFrame(kind, name, parent)
     local f = setmetatable({kind = kind, parent = parent, scripts = {}, events = {}, shown = true}, FM)
     if name then _G[name] = f end
     return f
 end
 GameTooltip = CreateFrame('GameTooltip')
+UIParent = CreateFrame('Frame', 'UIParent'); UIParent.right = 1920
 NUM_BAG_SLOTS = 4
+ATTACHMENTS_MAX_SEND = 12
+function GetRealmName() return 'Living Flame' end
+local player = 'Farmer'
+function UnitName() return player end
 
--- Bags: bag 4 is a profession bag (herbs). Slot contents: {itemID, count, bound, locked}
+-- Bags: bag 4 is a profession bag (herbs); bag 5 is the reagent bag when the client has one.
 local bags
 local function resetBags()
     bags = {
         [0] = {{id = 2589, n = 20}, {id = 6948, n = 1, bound = true}, {id = 2589, n = 7}, {id = 4306, n = 20}},
-        [1] = {{id = 2318, n = 15}, {id = 5000, n = 1, quest = true}},
+        [1] = {{id = 2318, n = 15}, {id = 5000, n = 1}},
         [2] = {}, [3] = {},
         [4] = {{id = 765, n = 18}, {id = 2447, n = 5, locked = true}},
+        [5] = {{id = 3371, n = 10}},
+        [-1] = {{id = 9999, n = 1}},                         -- the bank: never read
     }
 end
 resetBags()
 local names = {[2589] = 'Linen Cloth', [6948] = 'Hearthstone', [4306] = 'Silk Cloth', [2318] = 'Light Leather',
-    [5000] = 'Quest Thing', [765] = 'Silverleaf', [2447] = 'Peacebloom'}
+    [5000] = 'Quest Thing', [5001] = 'Uncached Thing', [765] = 'Silverleaf', [2447] = 'Peacebloom', [3371] = 'Empty Vial',
+    [9999] = 'Bank Thing'}
+local bindTypes = {[5000] = 4, [6948] = 1}
+local cached = {}
+for id in pairs(names) do cached[id] = id ~= 5001 end
+local requested = {}
+function GetItemInfo(id)
+    if not cached[id] then return nil end
+    return names[id], nil, 1, 1, 1, 'Trade Goods', 'Cloth', 20, '', 100 + id, 1, 7, 0, bindTypes[id] or 0
+end
+C_Item = {RequestLoadItemDataByID = function(id) requested[id] = true end}
 C_Container = {
     GetContainerNumSlots = function(bag) return bags[bag] and #bags[bag] or 0 end,
     GetContainerItemInfo = function(bag, slot)
         local s = bags[bag] and bags[bag][slot]
         if not s then return nil end
         return {itemID = s.id, stackCount = s.n, hyperlink = '|cffffffff|Hitem:' .. s.id .. '|h[' .. names[s.id] .. ']|h|r',
-            iconFileID = 100 + s.id, quality = 1, isBound = s.bound or s.quest or false, isLocked = s.locked or false}
+            iconFileID = 100 + s.id, quality = 1, isBound = s.bound or false, isLocked = s.locked or false}
     end,
     PickupContainerItem = function(bag, slot) Cursor = {bag = bag, slot = slot} end,
 }
 local attached = {}
+local refuse = {}                                            -- item ids the mail refuses
+lost = false
 function GetSendMailItem(i) return attached[i] and 'x' or nil end
 function ClickSendMailItemButton(i)
     assert(Cursor, 'an item on the cursor')
-    attached[i] = Cursor; Cursor = nil
+    local s = bags[Cursor.bag][Cursor.slot]
+    if refuse[s.id] then return end                         -- stays on the cursor
+    if lost then Cursor = nil; return end                   -- taken, never confirmed
+    assert(not attached[i], 'slot ' .. i .. ' is free')
+    attached[i] = Cursor; s.locked = true; Cursor = nil
 end
 function CursorHasItem() return Cursor ~= nil end
 function ClearCursor() Cursor = nil end
-function UnitName() return 'Farmer' end
 local tabClicked
 function MailFrameTab_OnClick(_, id) tabClicked = id; SendMailFrame.shown = true end
 SendMailFrame = CreateFrame('Frame', 'SendMailFrame'); SendMailFrame.shown = false
 SendMailNameEditBox = CreateFrame('EditBox', 'SendMailNameEditBox')
+SendMailMoney = CreateFrame('Frame', 'SendMailMoney'); SendMailMoney.copper = 0
+function MoneyInputFrame_GetCopper(f) return f.copper end
+SendMailCODButton = CreateFrame('CheckButton', 'SendMailCODButton')
 
 local db, opened, registered = {}, nil, nil
 NgcFarmAPI = {
@@ -77,6 +107,9 @@ NgcFarmAPI = {
         edit = function(parent) return CreateFrame('EditBox', nil, parent) end,
         skin = noop},
 }
+-- 0.2.0 data (one banker / ignore list for the account) is moved to the first character.
+NgcFarmAPI.DB('mailer').banker = 'Oldbank'
+NgcFarmAPI.DB('mailer').ignored = {[1234] = {name = 'Old Ignored'}}
 
 local ns = {}
 assert(loadfile('Mailer.lua'))('NgcFarm_Mailer', ns)
@@ -87,144 +120,231 @@ local function check(name, fn)
     print((ok and 'ok   ' or 'FAIL ') .. name .. (ok and '' or ('\n     ' .. tostring(err))))
     if not ok then failed = failed + 1 end
 end
-local function ids(list) local t = {}; for _, e in ipairs(list) do t[#t + 1] = e.id end; return table.concat(t, ',') end
 local function visibleRows(list) local t = {}; for _, r in ipairs(list.rows) do if r.shown and r.data then t[#t + 1] = r.data.id end end; return table.concat(t, ',') end
+local function event(name) M._events.scripts.OnEvent(M._events, name) end
+local function attachedCount() local n = 0; for _ in pairs(attached) do n = n + 1 end; return n end
+local function runFill()                                     -- confirmations arrive as events
+    for _ = 1, 50 do if not M.Filling() then break end; event('MAIL_SEND_INFO_UPDATE') end
+    assert(not M.Filling(), 'fill finished')
+end
+local function clearMail() for k in pairs(attached) do attached[k] = nil end; resetBags(); SendMailNameEditBox:SetText('') end
 
 check('registers as the NgcFarm module "mailer" with the Mailer icon', function()
     assert(registered and registered.id == 'mailer' and registered.name == 'Mailer' and registered.Build and registered.OnShow)
     assert(registered.icon == 'Interface\\AddOns\\NgcFarm_Mailer\\mailer')
+    assert(M._events.events.MAIL_SHOW and M._events.events.MAIL_SEND_INFO_UPDATE and M._events.events.GET_ITEM_INFO_RECEIVED)
 end)
 
-check('module page: banker is saved from the edit box (trimmed) and shown', function()
+check('settings are per character; 0.2.0 data moves to the first character', function()
+    assert(M.Banker() == 'Oldbank' and M.DB().ignored[1234])
+    local m = db.mailer
+    assert(m.chars['Farmer-LivingFlame'] and m.banker == nil and m.ignored == nil)
+    player = 'Alt'
+    assert(M.Banker() == nil and next(M.DB().ignored) == nil, 'another character starts empty')
+    player = 'Farmer'
+    M.Unignore(1234)
+end)
+
+check('banker names: Name or Name-Realm, checked and normalised', function()
+    assert(M.ParseName('  Bankalt ') == 'Bankalt')
+    assert(M.ParseName('Bankalt-Living Flame') == 'Bankalt-LivingFlame')
+    assert(M.ParseName('Bankalt-Azjol-Nerub') == 'Bankalt-Azjol-Nerub')
+    assert(M.ParseName('Bánkalt') == 'Bánkalt', 'accented letters')
+    assert(select(2, M.ParseName('Bank alt')) and select(2, M.ParseName('Bank1')) and select(2, M.ParseName('Bankalt-')))
+    assert(M.ParseName('') == nil and select(2, M.ParseName('')) == nil)
+    assert(M.SameCharacter('bankalt', 'Bankalt-LivingFlame'), 'same realm without the suffix')
+    assert(not M.SameCharacter('Bankalt', 'Bankalt-Other'))
+end)
+
+check('module page: banker saved from the edit box; a bad name is not saved and is explained', function()
     local page = CreateFrame('Frame')
     registered.Build(page, NgcFarmAPI)
-    assert(page.status:GetText():find('not set yet', 1, true) and page.status:GetText():find('closed', 1, true))
     page.banker:SetText('  Bankalt ')
     page.banker.scripts.OnEnterPressed(page.banker)
-    assert(db.mailer.banker == 'Bankalt', tostring(db.mailer.banker))
-    assert(page.status:GetText():find('Bankalt', 1, true))
+    assert(M.Banker() == 'Bankalt' and page.status:GetText():find('Bankalt', 1, true))
+    page.banker:SetText('Bank 4')
+    page.banker.scripts.OnEnterPressed(page.banker)
+    assert(M.Banker() == 'Bankalt', 'kept the old one')
+    assert(page.status:GetText():find('letters only', 1, true) and page.banker:GetText() == 'Bank 4')
     page.banker:SetText('')
     page.banker.scripts.OnEditFocusLost(page.banker)
-    assert(db.mailer.banker == nil, 'cleared')
+    assert(M.Banker() == nil and not page.status:GetText():find('letters only', 1, true), 'cleared')
     M.SetBanker('Bankalt')
     assert(page.banker:GetText() == 'Bankalt')
 end)
 
-check('scan: mailable items from all bags incl. the profession bag, grouped, bound/quest left out', function()
-    local list, stacks = M.Scan()
+check('scan: bags 0-4 + reagent bag, no bank; bound / quest / locked / not loaded left out; grouped', function()
+    NUM_REAGENTBAG_SLOTS = 1
+    bags[1][3] = {id = 5001, n = 1}
+    local list, stacks, info = M.Scan()
     local byId = {}; for _, e in ipairs(list) do byId[e.id] = e end
     assert(byId[2589] and byId[2589].count == 27 and byId[2589].stacks == 2, 'linen grouped 20+7')
-    assert(byId[765] and byId[2447], 'herbs from bag 4 (profession bag)')
-    assert(not byId[6948], 'soulbound hearthstone left out')
-    assert(not byId[5000], 'quest item left out')
-    assert(#list == 5 and #stacks == 6, #list .. ' ' .. #stacks)
-    assert(byId[2589].name == 'Linen Cloth')
+    assert(byId[765], 'profession bag')
+    assert(byId[3371], 'reagent bag')
+    assert(not byId[9999], 'not the bank')
+    assert(not byId[6948], 'soulbound left out')
+    assert(not byId[5000], 'quest item (bindType 4) left out even though it is not soulbound')
+    assert(not byId[2447] and info.locked == 1, 'locked slot (in the mail) left out')
+    assert(not byId[5001] and info.loading == 1 and requested[5001], 'item data requested')
     local sorted = {}; for _, e in ipairs(list) do sorted[#sorted + 1] = e.name end
-    assert(table.concat(sorted, ',') == 'Light Leather,Linen Cloth,Peacebloom,Silk Cloth,Silverleaf', table.concat(sorted, ','))
-end)
-
-check('mailbox tab: pinned to the mailbox, Mailer icon, click toggles the frame (same size as the mailbox)', function()
-    MailFrame = CreateFrame('Frame', 'MailFrame'); MailFrame:SetSize(338, 424)
-    local ev = M._events
-    assert(ev.events.MAIL_SHOW and ev.events.MAIL_CLOSED and ev.events.BAG_UPDATE)
-    ev.scripts.OnEvent(ev, 'MAIL_SHOW')
-    local tab = NgcFarmMailerTab
-    assert(tab and tab.parent == MailFrame and tab:IsShown(), 'a child of the mailbox')
-    assert(tab.point[1] == 'TOPLEFT' and tab.point[2] == MailFrame and tab.point[3] == 'TOPRIGHT')
-    assert(tab.normal == 'Interface\\AddOns\\NgcFarm_Mailer\\mailer', 'logo with the envelope')
-    assert(not M.frame or not M.frame:IsShown(), 'closed until clicked')
-    tab.scripts.OnClick(tab, 'LeftButton')
-    local f = NgcFarmMailerFrame
-    assert(f and f == M.frame and f:IsShown() and f.parent == MailFrame)
-    assert(f.w == 338 and f.h == 424, 'same size as the mailbox')
-    assert(f.point[2] == MailFrame and f.point[3] == 'TOPRIGHT', 'beside it')
-    assert(tab.checked == true and db.mailer.frameOpen == true)
-    assert(f.to:GetText():find('Bankalt', 1, true))
-    assert(visibleRows(f.list) == '2318,2589,2447,4306,765', visibleRows(f.list))
-    assert(f.status:GetText():find('5 items, 6 stacks', 1, true), f.status:GetText())
-    tab.scripts.OnClick(tab, 'RightButton')
-    assert(opened == 'mailer', 'right-click opens the module page')
-    tab.scripts.OnClick(tab, 'LeftButton')
-    assert(not f:IsShown() and db.mailer.frameOpen == false and tab.checked == false)
-    tab.scripts.OnClick(tab, 'LeftButton')
-    assert(f:IsShown())
-end)
-
-check('red x ignores an item; Ignored tab lists it; x there brings it back', function()
-    local f = M.frame
-    local row
-    for _, r in ipairs(f.list.rows) do if r.data and r.data.id == 4306 then row = r end end
-    assert(row and row.x.text.text:find('x', 1, true))
-    row.x.scripts.OnClick(row.x)
-    assert(db.mailer.ignored[4306] and db.mailer.ignored[4306].name == 'Silk Cloth', 'saved for the mailer')
-    assert(not visibleRows(f.list):find('4306'), 'gone from the list')
-    assert(f.tabIgnored.text == 'Ignored (1)', tostring(f.tabIgnored.text))
-    assert(M.page.tabIgnored.text == 'Ignored (1)', 'module page tab too')
-    f.tabIgnored.scripts.OnClick(f.tabIgnored)
-    assert(visibleRows(f.list) == '4306' and f.list.mode == 'ignored')
-    local _, stacks = M.Scan()
-    for _, s in ipairs(stacks) do assert(s.id ~= 4306, 'ignored stacks are not attached') end
-    f.list.rows[1].x.scripts.OnClick(f.list.rows[1].x)
-    assert(db.mailer.ignored[4306] == nil and visibleRows(f.list) == '' and f.tabIgnored.text == 'Ignored (0)')
-    f.tabItems.scripts.OnClick(f.tabItems)
-    assert(visibleRows(f.list):find('4306'), 'back on the list')
-end)
-
-check('module page Ignored tab lists ignored items and can remove them', function()
-    M.Ignore({id = 765, name = 'Silverleaf', icon = 865})
-    local page = M.page
-    page.tabIgnored.scripts.OnClick(page.tabIgnored)
-    assert(page.ignoredView:IsShown() and not page.main:IsShown())
-    assert(visibleRows(page.ignoredList) == '765')
-    page.ignoredList.rows[1].x.scripts.OnClick(page.ignoredList.rows[1].x)
-    assert(db.mailer.ignored[765] == nil and visibleRows(page.ignoredList) == '')
-    page.tabMain.scripts.OnClick(page.tabMain)
-    assert(page.main:IsShown() and not page.ignoredView:IsShown())
-end)
-
-check('Fill mail: Send Mail tab, banker, non-ignored unlocked stacks attached, nothing sent', function()
-    M.Ignore({id = 2318, name = 'Light Leather'})
-    local f = M.frame
-    f.fill.scripts.OnClick(f.fill)
-    assert(tabClicked == 2, 'switched to Send Mail')
-    assert(SendMailNameEditBox.text == 'Bankalt')
-    local n = 0; for _ in pairs(attached) do n = n + 1 end
-    assert(n == 4, 'linen x2, silk, silverleaf (peacebloom locked, leather ignored): ' .. n)
-    for _, a in pairs(attached) do assert(not (a.bag == 1 and a.slot == 1), 'ignored leather not attached') end
-    assert(f.status:GetText():find('Attached 4 stacks', 1, true), f.status:GetText())
-    M.Unignore(2318)
-end)
-
-check('Fill mail stops at 12 attachments and says how many are left', function()
-    for k in pairs(attached) do attached[k] = nil end
-    bags[2] = {}; for i = 1, 14 do bags[2][i] = {id = 4306, n = 20} end
-    local ok, msg, added, left = M.Fill()
-    assert(ok and added == 12 and left == 7, tostring(added) .. ' ' .. tostring(left))
-    assert(msg:find('7 more', 1, true))
-    local ok2, msg2 = M.Fill()
-    assert(ok2 and msg2:find('full', 1, true), msg2)
-    for k in pairs(attached) do attached[k] = nil end
+    assert(table.concat(sorted, ',') == 'Empty Vial,Light Leather,Linen Cloth,Silk Cloth,Silverleaf', table.concat(sorted, ','))
+    assert(#stacks == 6)
+    cached[5001] = true
+    list = M.Scan()
+    local found; for _, e in ipairs(list) do if e.id == 5001 then found = true end end
+    assert(found, 'shows up once the data is loaded')
+    NUM_REAGENTBAG_SLOTS = nil
     resetBags()
 end)
 
-check('Fill mail needs a banker, an open mailbox and not the banker himself', function()
-    local ev = M._events
-    ev.scripts.OnEvent(ev, 'MAIL_CLOSED')
+check('mailbox tab: once, toggles the frame; frame takes the mailbox size and side', function()
+    MailFrame = CreateFrame('Frame', 'MailFrame'); MailFrame:SetSize(338, 424); MailFrame.left, MailFrame.right = 20, 358
+    event('MAIL_SHOW')
+    local tab = NgcFarmMailerTab
+    assert(tab and tab.parent == MailFrame and tab.point[3] == 'TOPRIGHT')
+    assert(tab.normal == 'Interface\\AddOns\\NgcFarm_Mailer\\mailer')
+    assert(not M.frame or not M.frame:IsShown(), 'closed until clicked')
+    tab.scripts.OnClick(tab, 'LeftButton')
+    local f = NgcFarmMailerFrame
+    assert(f and f:IsShown() and f.parent == MailFrame and f.w == 338 and f.h == 424)
+    assert(f.point[1] == 'TOPLEFT' and f.point[3] == 'TOPRIGHT' and f.side == 'right')
+    assert(visibleRows(f.list) == '2318,2589,4306,765', visibleRows(f.list))
+    assert(f.status:GetText():find('4 items, 5 stacks to mail, 1 in the mail', 1, true), f.status:GetText())
+    tab.scripts.OnClick(tab, 'RightButton')
+    assert(opened == 'mailer')
+    tab.scripts.OnClick(tab, 'LeftButton')
+    assert(not f:IsShown() and tab.checked == false)
+    -- no room on the right: to the left of the mailbox, and a bigger mailbox is followed
+    MailFrame:SetSize(400, 480); MailFrame.left, MailFrame.right = 1500, 1900
+    tab.scripts.OnClick(tab, 'LeftButton')
+    assert(f.side == 'left' and f.point[1] == 'TOPRIGHT' and f.point[3] == 'TOPLEFT' and f.w == 400 and f.h == 480)
+    MailFrame:SetSize(338, 424); MailFrame.left, MailFrame.right = 20, 358
+    event('MAIL_CLOSED'); event('MAIL_SHOW')
+    assert(NgcFarmMailerTab == tab and NgcFarmMailerFrame == f, 'not duplicated')
+    M.Layout()
+end)
+
+check('red x ignores (all stacks of it); Ignored tab with Restore; module page in sync', function()
+    local f = M.frame
+    local row; for _, r in ipairs(f.list.rows) do if r.data and r.data.id == 2589 then row = r end end
+    assert(row and row.action.text.text:find('x', 1, true))
+    row.action.scripts.OnClick(row.action)
+    assert(M.DB().ignored[2589] and M.DB().ignored[2589].name == 'Linen Cloth')
+    assert(not visibleRows(f.list):find('2589'), 'both linen stacks gone')
+    assert(f.tabIgnored.text == 'Ignored (1)' and M.page.tabIgnored.text == 'Ignored (1)')
+    f.tabIgnored.scripts.OnClick(f.tabIgnored)
+    assert(visibleRows(f.list) == '2589' and f.list.rows[1].action.text.text:find('Restore', 1, true))
+    M.page.tabIgnored.scripts.OnClick(M.page.tabIgnored)
+    assert(visibleRows(M.page.ignoredList) == '2589', 'same data on the module page')
+    M.page.ignoredList.rows[1].action.scripts.OnClick(M.page.ignoredList.rows[1].action)
+    assert(M.DB().ignored[2589] == nil and visibleRows(f.list) == '' and f.tabIgnored.text == 'Ignored (0)', 'synced')
+    f.tabItems.scripts.OnClick(f.tabItems)
+    assert(visibleRows(f.list):find('2589'), 'back on Items')
+    M.page.tabMain.scripts.OnClick(M.page.tabMain)
+end)
+
+check('ignored items stay listed when they are not in the bags', function()
+    M.Ignore({id = 777, name = 'Gone Thing', icon = 1})
+    local list = M.IgnoredList()
+    assert(#list == 1 and list[1].name == 'Gone Thing')
+    M.Unignore(777)
+end)
+
+check('Fill Mail: Send Mail tab, banker, stacks attached one per confirmation; nothing sent', function()
+    M.Ignore({id = 2318, name = 'Light Leather'})
+    local f = M.frame
+    f.fill.scripts.OnClick(f.fill)
+    assert(M.Filling() and attachedCount() == 1, 'one at a time, waiting for the event')
+    assert(f.fill.enabledFlag == false and f.fill.text == 'Filling…')
+    assert(tabClicked == 2 and SendMailNameEditBox.text == 'Bankalt')
+    runFill()
+    assert(attachedCount() == 4, 'linen x2, silk, silverleaf: ' .. attachedCount())
+    for _, a in pairs(attached) do assert(not (a.bag == 1 and a.slot == 1), 'ignored leather not attached') end
+    assert(f.status:GetText():find('Attached 4 stacks', 1, true), f.status:GetText())
+    assert(f.fill.enabledFlag == true)
+    M.Unignore(2318)
+end)
+
+check('Fill Mail keeps existing attachments and only fills free slots up to the limit', function()
+    -- the same banker, already 4 attached: 8 free slots; 20 more stacks waiting
+    bags[2] = {}; for i = 1, 16 do bags[2][i] = {id = 4306, n = 20} end
+    local ok, msg = M.Fill()
+    assert(ok and msg == nil)
+    runFill()
+    assert(attachedCount() == 12)
+    assert(M.message:find('Attached 8 stacks', 1, true) and M.message:find('more: send', 1, true), M.message)
+    ok, msg = M.Fill()
+    assert(ok and msg:find('full', 1, true), msg)
+    clearMail()
+end)
+
+check('Fill Mail stops on another recipient, gold or COD, and changes nothing', function()
+    SendMailNameEditBox:SetText('Someoneelse')
+    local ok, msg = M.Fill()
+    assert(not ok and msg:find('Someoneelse', 1, true) and attachedCount() == 0)
+    assert(SendMailNameEditBox.text == 'Someoneelse')
+    SendMailNameEditBox:SetText('bankalt-LivingFlame')
+    SendMailMoney.copper = 500
+    ok, msg = M.Fill(); assert(not ok and msg:find('gold', 1, true) and attachedCount() == 0)
+    SendMailMoney.copper = 0
+    SendMailCODButton:SetChecked(true)
+    ok, msg = M.Fill(); assert(not ok and msg:find('COD', 1, true) and attachedCount() == 0)
+    SendMailCODButton:SetChecked(false)
+    ok = M.Fill(); runFill()
+    assert(ok and attachedCount() == 5 and SendMailNameEditBox.text == 'bankalt-LivingFlame', 'same banker: recipient kept')
+    clearMail()
+end)
+
+check('Fill Mail: refused items, closing the mailbox, cursor in use, no banker, banker himself', function()
+    refuse[4306] = true
+    M.Fill(); runFill()
+    assert(attachedCount() == 4 and not Cursor and M.message:find('1 stack could not be attached', 1, true), M.message)
+    refuse[4306] = nil
+    clearMail()
+    M.Fill()
+    assert(M.Filling() and attachedCount() == 1)
+    event('MAIL_CLOSED')
+    assert(not M.Filling() and M.message:find('mailbox was closed', 1, true))
+    event('MAIL_SEND_INFO_UPDATE')
+    assert(attachedCount() == 1, 'nothing more after closing')
     local ok, msg = M.Fill(); assert(not ok and msg:find('mailbox', 1, true))
-    assert(M.page.status:GetText():find('closed', 1, true))
-    ev.scripts.OnEvent(ev, 'MAIL_SHOW')
-    assert(M.frame:IsShown(), 'reopens with the mailbox when it was left open')
-    M.SetBanker('farmer')
-    ok, msg = M.Fill(); assert(not ok and msg:find('You are the banker', 1, true))
+    event('MAIL_SHOW'); clearMail()
+    Cursor = {bag = 0, slot = 1}
+    ok, msg = M.Fill(); assert(not ok and msg:find('cursor', 1, true)); Cursor = nil
+    M.SetBanker('farmer-LivingFlame')
+    ok, msg = M.Fill(); assert(not ok and msg:find('is the banker', 1, true))
     M.SetBanker('')
-    ok, msg = M.Fill(); assert(not ok and msg:find('Set your banker', 1, true))
-    assert(M.frame.fill.enabledFlag == false, 'Fill mail disabled without a banker')
+    ok, msg = M.Fill(); assert(not ok and msg:find('No banker set', 1, true) and attachedCount() == 0)
+    M.RefreshFrame()
+    assert(M.frame.fill.enabledFlag == false, 'Fill Mail disabled without a banker')
     M.SetBanker('Bankalt')
     assert(M.frame.fill.enabledFlag == true)
 end)
 
+check('an attachment never confirmed: counted after the timeout, the fill goes on', function()
+    local timers = {}
+    C_Timer = {After = function(_, fn) timers[#timers + 1] = fn end}
+    lost = true
+    M.Fill()
+    assert(M.Filling() and #timers >= 1)
+    event('MAIL_SEND_INFO_UPDATE')
+    assert(M.Filling(), 'still waiting: the slot is empty')
+    lost = false
+    for _ = 1, 20 do
+        local fn = table.remove(timers, 1)
+        if not fn then break end
+        fn()
+        event('MAIL_SEND_INFO_UPDATE')
+        for _, t in ipairs(timers) do t() end; timers = {}
+    end
+    assert(not M.Filling(), 'finished')
+    assert(M.message:find('1 stack could not be attached', 1, true) and attachedCount() == 4, M.message)
+    C_Timer = nil
+    clearMail()
+end)
+
 check('scroll: the mouse wheel moves through a long list', function()
-    for i = 1, 40 do bags[3][i] = {id = 10000 + i, n = 1}; names[10000 + i] = ('Item %02d'):format(i) end
+    for i = 1, 40 do bags[3][i] = {id = 10000 + i, n = 1}; names[10000 + i] = ('Item %02d'):format(i); cached[10000 + i] = true end
     local f = M.frame
     M.RefreshFrame()
     local first = f.list.rows[1].data.id
