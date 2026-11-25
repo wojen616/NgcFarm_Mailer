@@ -1,5 +1,14 @@
 # NgcFarm Mailer changelog
 
+## 0.5.1 — bugfix (2026-11-25)
+- Fill Mail and Take All were slow since 0.3.0: each stack waited for a confirming event and
+  often for the 2 s timeout. Fill Mail now attaches stack after stack with a short pause (an
+  attachment counts when the cursor is empty after the click; used slots are remembered, so a slot
+  is never clicked twice). Take All moves on at the first event or a short re-check of the inbox
+  (every 0.15 s); only 2 s without any change counts as no answer.
+- No full bag rescan on every event while Fill Mail / Take All run; a slot's tooltip (bound or not)
+  is read once per slot content instead of on every refresh.
+
 ## 0.5.0 — milestone (2026-11-25)
 First milestone release, for NgcFarm 2.11.0. Everything from 0.1–0.4.3: the Mailer frame at the
 mailbox (Items with NgcFarm values, Ignored, Fill Mail with refill after send, Take All on the

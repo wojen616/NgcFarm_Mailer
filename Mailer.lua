@@ -9,7 +9,7 @@ local _, ns = ...
 --  * after you send a Mailer mail, the next one is filled (option); Take All on the banker
 --  * values per item (NgcFarm prices), a history of what went to the banker
 -- Banker and ignored items are kept per character in NgcFarmDB.modules.mailer.chars["Name-Realm"].
-local Mailer = {VERSION = '0.5.0'}
+local Mailer = {VERSION = '0.5.1'}
 ns.Mailer = Mailer
 _G.NgcFarmMailer = Mailer
 
@@ -20,7 +20,8 @@ local WHITE = 'Interface\\Buttons\\WHITE8X8'
 local API = _G.NgcFarmAPI
 local ROW = 22
 local GOLD_HEX, GREEN_HEX, DIM_HEX = 'd9a16b', '8bd5ab', '8f8f94'
-local ATTACH_TIMEOUT = 2                    -- seconds to wait for an attachment to be confirmed
+local ATTACH_TIMEOUT = 2                    -- Take All: seconds without an answer before a retry
+local TAKE_CHECK = .15                      -- Take All: re-check the inbox this often while waiting
 local DEFAULT_THEME = {bg = {.055, .055, .06, .97}, card = {.11, .11, .12, 1}, line = {.2, .2, .22, 1},
     control = {.13, .13, .14, 1}, controlEdge = {.27, .27, .29, 1}, text = {.92, .92, .92}, dim = {.58, .58, .6},
     accent = {.85, .63, .42}}
@@ -219,6 +220,7 @@ local function tooltipFlags(bag, slot)
     return flags
 end
 
+local slotBound = {}                    -- "bag:slot" -> {link, bound}: tooltip read once per slot content
 local neverMail = {}                    -- itemID -> true/false, found once per session
 -- true: can be mailed; false: cannot; nil: item data not loaded yet (asked for, list refreshes)
 local function mailable(bag, slot, it)
@@ -234,10 +236,20 @@ local function mailable(bag, slot, it)
         -- bindType 1 = bind on pickup (soulbound in bags), 4 = quest item: never mailable.
         if info[14] == 1 or info[14] == 4 then never = true end
     end
-    if never == nil or it.bound == nil then
+    if it.bound == nil and never ~= true then
+        -- The client does not say whether this slot is bound: read its tooltip once per content.
+        local key, cached = bag .. ':' .. slot, slotBound[bag .. ':' .. slot]
+        if not (cached and cached.link == it.link) then
+            local flags = tooltipFlags(bag, slot)
+            cached = {link = it.link, bound = flags.bound and true or false}
+            slotBound[key] = cached
+            if never == nil then never = flags.never and true or false; neverMail[it.itemID] = never end
+        end
+        if cached.bound then return false end
+    end
+    if never == nil then
         local flags = tooltipFlags(bag, slot)
-        if it.bound == nil and flags.bound then return false end
-        if never == nil then never = flags.never and true or false end
+        never = flags.never and true or false
         neverMail[it.itemID] = never
     end
     return not never
@@ -327,13 +339,16 @@ end
 
 ---------------------------------------------------------------------------------------------
 -- Fill Mail. It checks the draft first (another recipient, gold or COD: stop), then attaches
--- one stack at a time into a free attachment slot and waits for the mail events to confirm it
--- before the next one. Closing the mailbox stops it. It never sends.
+-- stack after stack into free attachment slots: an attachment counts once the cursor is empty
+-- after the click; slots used are remembered, so a slot the client has not listed yet is never
+-- clicked twice. A short pause between stacks lets the client update its locks. Closing the
+-- mailbox stops it. It never sends.
 ---------------------------------------------------------------------------------------------
 local fill, take                         -- the running Fill Mail / Take All, if any
-local function freeAttachSlot()
+local STEP_DELAY = .05                     -- seconds between two attachments / takes
+local function freeAttachSlot(used)
     for i = 1, ATTACHMENTS_MAX_SEND or 12 do
-        if not (GetSendMailItem and GetSendMailItem(i)) then return i end
+        if not (used and used[i]) and not (GetSendMailItem and GetSendMailItem(i)) then return i end
     end
 end
 local function freeAttachCount()
@@ -452,7 +467,7 @@ function Mailer.Fill()
     local _, stacks = Mailer.Scan()
     if #stacks == 0 then return true, 'Nothing to attach.', 0 end
     Mailer.SetSubject()                  -- before attaching, so the game does not put an item name there
-    fill = {queue = stacks, banker = banker, added = 0, failed = 0, total = math.min(free, #stacks), token = 0}
+    fill = {queue = stacks, banker = banker, added = 0, failed = 0, total = math.min(free, #stacks), used = {}}
     Mailer.message = ('Attaching 0/%d…'):format(fill.total)
     Mailer.Step()
     return true, nil, 'started'          -- progress and result go to the status line
@@ -484,11 +499,10 @@ end
 function Mailer.Step()
     local s = fill
     if not s then return end
-    s.wait = nil
     if not Mailer.mailboxOpen then return Mailer.FinishFill('closed') end
     if cursorBusy() then return Mailer.FinishFill('cursor') end
-    local slot = freeAttachSlot()
     while true do
+        local slot = freeAttachSlot(s.used)
         if not slot or #s.queue == 0 then return Mailer.FinishFill() end
         local q = table.remove(s.queue, 1)
         local it = slotInfo(q.bag, q.slot)
@@ -501,29 +515,13 @@ function Mailer.Step()
                     if ClearCursor then ClearCursor() end         -- refused (e.g. not mailable)
                     s.failed = s.failed + 1
                 else
-                    s.wait, s.token = slot, s.token + 1
-                    local token = s.token
-                    say(('Attaching %d/%d…'):format(s.added + 1, s.total))
-                    after(ATTACH_TIMEOUT, function()
-                        if fill == s and s.wait and s.token == token then Mailer.Confirm(true) end
-                    end)
-                    return
+                    s.used[slot] = true
+                    s.added = s.added + 1
+                    say(('Attaching %d/%d…'):format(s.added, s.total))
+                    if after(STEP_DELAY, Mailer.Step) then return end
                 end
             end
         end
-    end
-end
-
--- Called on mail / lock events (and once on timeout): the next stack once the slot is filled.
-function Mailer.Confirm(timeout)
-    local s = fill
-    if not (s and s.wait) then return end
-    if GetSendMailItem and GetSendMailItem(s.wait) then
-        s.added = s.added + 1
-        Mailer.Step()
-    elseif timeout then
-        s.failed = s.failed + 1
-        Mailer.Step()
     end
 end
 
@@ -603,11 +601,16 @@ function Mailer.TakeStep()
             local _, gold, items = inboxTotals()
             local function arm()
                 t.token = t.token + 1
-                local token = t.token
+                local token, waited = t.token, 0
                 t.wait = {gold = gold, items = items}
-                after(ATTACH_TIMEOUT, function()
-                    if take == t and t.wait and t.token == token then Mailer.TakeConfirm(true) end
-                end)
+                -- Events usually confirm first; a short re-check covers events that come before the
+                -- inbox is updated. Only past ATTACH_TIMEOUT does it count as no answer.
+                local function check()
+                    if take ~= t or not t.wait or t.token ~= token then return end
+                    waited = waited + TAKE_CHECK
+                    if not Mailer.TakeConfirm(waited >= ATTACH_TIMEOUT) then after(TAKE_CHECK, check) end
+                end
+                after(TAKE_CHECK, check)
             end
             if m > 0 then arm(); TakeInboxMoney(i); return end
             if freeBagSlots() == 0 then return Mailer.FinishTake('full') end
@@ -623,17 +626,22 @@ end
 -- holds less gold or fewer attachments than before.
 function Mailer.TakeConfirm(timeout)
     local t = take
-    if not (t and t.wait) then return end
+    if not (t and t.wait) then return true end
     local _, gold, items = inboxTotals()
     if gold < t.wait.gold or items < t.wait.items then
         t.gold = t.gold + math.max(0, t.wait.gold - gold)
         t.items = t.items + math.max(0, t.wait.items - items)
         t.tries = 0
-        Mailer.TakeStep()
+        t.wait = nil
+        if not after(STEP_DELAY, Mailer.TakeStep) then Mailer.TakeStep() end
+        return true
     elseif timeout then
         t.tries = t.tries + 1
+        t.wait = nil
         Mailer.TakeStep()
+        return true
     end
+    return false
 end
 
 ---------------------------------------------------------------------------------------------
@@ -1016,7 +1024,13 @@ function Mailer.RefreshFrame()
     local inbox = Mailer.InboxCount()
     setEnabled(f.take, Mailer.mailboxOpen and not fill and not take and inbox > 0)
     f.take:SetText(take and 'Taking…' or (inbox > 0 and ('Take All (%d)'):format(inbox) or 'Take All'))
-    local list, stacks, info = Mailer.Scan()
+    local list, stacks, info
+    if (fill or take) and Mailer.lastScan then
+        list, stacks, info = (table.unpack or unpack)(Mailer.lastScan)          -- busy: no bag rescan on every event
+    else
+        list, stacks, info = Mailer.Scan()
+        Mailer.lastScan = {list, stacks, info}
+    end
     local ignored = Mailer.IgnoredList()
     f.tabIgnored:SetText('Ignored (' .. #ignored .. ')')
     paintTab(f.tabItems, f.view == 'items'); paintTab(f.tabIgnored, f.view == 'ignored')
@@ -1418,7 +1432,6 @@ events:SetScript('OnEvent', function(_, event)
         if take then Mailer.FinishTake('closed') end
         Mailer.Refresh()
     else
-        if (event == 'MAIL_SEND_INFO_UPDATE' or event == 'ITEM_LOCK_CHANGED') and fill then Mailer.Confirm(false) end
         if takeEvents[event] and take then Mailer.TakeConfirm(false) end
         if event == 'MAIL_SEND_SUCCESS' then
             Mailer.message = nil

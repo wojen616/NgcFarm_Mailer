@@ -291,12 +291,23 @@ check('ignored items stay listed when they are not in the bags', function()
     M.Unignore(777)
 end)
 
-check('Fill Mail: Send Mail tab, banker, stacks attached one per confirmation; nothing sent', function()
+check('Fill Mail: Send Mail tab, banker, stacks attached right away (short pause between them); nothing sent', function()
     M.Ignore({id = 2318, name = 'Light Leather'})
     local f = M.frame
+    local timers = {}
+    C_Timer = {After = function(seconds, fn) timers[#timers + 1] = {seconds, fn} end}
     f.fill.scripts.OnClick(f.fill)
-    assert(M.Filling() and attachedCount() == 1, 'one at a time, waiting for the event')
+    assert(M.Filling() and attachedCount() == 1 and timers[1][1] <= .1, 'the next stack a moment later, no waiting for events')
     assert(f.fill.enabledFlag == false and f.fill.text == 'Filling…')
+    for _ = 1, 20 do
+        local t = table.remove(timers, 1)
+        if not t then break end
+        t[2]()
+    end
+    assert(not M.Filling() and attachedCount() == 4, 'done after 3 short pauses: ' .. attachedCount())
+    C_Timer = nil
+    for k in pairs(attached) do attached[k] = nil end; resetBags()
+    f.fill.scripts.OnClick(f.fill)                  -- without timers: all at once
     assert(tabClicked == 2 and SendMailNameEditBox.text == 'Bankalt')
     assert(SendMailSubjectEditBox.text == 'NgcFarm 25.11.2026', tostring(SendMailSubjectEditBox.text))
     runFill()
@@ -353,12 +364,15 @@ check('Fill Mail: refused items, closing the mailbox, cursor in use, no banker, 
     assert(attachedCount() == 4 and not Cursor and M.message:find('1 stack could not be attached', 1, true), M.message)
     refuse[4306] = nil
     clearMail()
+    local timers = {}
+    C_Timer = {After = function(_, fn) timers[#timers + 1] = fn end}
     M.Fill()
     assert(M.Filling() and attachedCount() == 1)
     event('MAIL_CLOSED')
     assert(not M.Filling() and M.message:find('mailbox was closed', 1, true))
-    event('MAIL_SEND_INFO_UPDATE')
+    for _, fn in ipairs(timers) do fn() end
     assert(attachedCount() == 1, 'nothing more after closing')
+    C_Timer = nil
     local ok, msg = M.Fill(); assert(not ok and msg:find('mailbox', 1, true))
     event('MAIL_SHOW'); clearMail()
     Cursor = {bag = 0, slot = 1}
@@ -373,25 +387,16 @@ check('Fill Mail: refused items, closing the mailbox, cursor in use, no banker, 
     assert(M.frame.fill.enabledFlag == true)
 end)
 
-check('an attachment never confirmed: counted after the timeout, the fill goes on', function()
-    local timers = {}
-    C_Timer = {After = function(_, fn) timers[#timers + 1] = fn end}
-    lost = true
-    M.Fill()
-    assert(M.Filling() and #timers >= 1)
-    event('MAIL_SEND_INFO_UPDATE')
-    assert(M.Filling(), 'still waiting: the slot is empty')
-    lost = false
-    for _ = 1, 20 do
-        local fn = table.remove(timers, 1)
-        if not fn then break end
-        fn()
-        event('MAIL_SEND_INFO_UPDATE')
-        for _, t in ipairs(timers) do t() end; timers = {}
-    end
-    assert(not M.Filling(), 'finished')
-    assert(M.message:find('1 stack could not be attached', 1, true) and attachedCount() == 4, M.message)
-    C_Timer = nil
+check('a slot the client has not listed yet is never clicked twice', function()
+    clearMail()
+    lost = true                               -- the click takes the stack, the list stays empty
+    local clicked = {}
+    local click = ClickSendMailItemButton
+    ClickSendMailItemButton = function(i) assert(not clicked[i], 'slot ' .. i .. ' clicked twice'); clicked[i] = true; click(i) end
+    M.Fill(); runFill()
+    local n = 0; for _ in pairs(clicked) do n = n + 1 end
+    assert(n == 5 and M.message:find('Attached 5 stacks', 1, true), M.message)
+    ClickSendMailItemButton, lost = click, false
     clearMail()
 end)
 
@@ -571,8 +576,17 @@ check('Take All stops on full bags, a closed mailbox, or no answer', function()
     takeWorks = false
     inbox = {{subject = 'NgcFarm 25.11.2026', items = {[1] = 2589}}}
     M.TakeAll()
-    for _ = 1, 10 do local fn = table.remove(timers, 1); if not fn then break end; fn() end
+    for _ = 1, 200 do local fn = table.remove(timers, 1); if not fn then break end; fn() end
     assert(not M.Taking() and M.message:find('did not answer', 1, true), M.message)
+    -- no events at all: the short re-check moves on as soon as the inbox shows the take
+    takeWorks = true
+    inbox = {{subject = 'NgcFarm 25.11.2026', money = 300, items = {[1] = 2589, [2] = 4306}}}
+    timers = {}
+    M.TakeAll()
+    local rounds = 0
+    for _ = 1, 50 do local fn = table.remove(timers, 1); if not fn then break end; rounds = rounds + 1; fn() end
+    assert(not M.Taking() and #inbox == 0 and rounds <= 8, 'fast without events: ' .. rounds)
+    assert(M.message:find('Took 2 stacks and 300c', 1, true), M.message)
     takeWorks, C_Timer, inbox = true, nil, {}
     M.RefreshFrame()
 end)

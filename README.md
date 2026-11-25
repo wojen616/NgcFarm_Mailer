@@ -17,7 +17,7 @@ sidebar under **Modules**; values need NgcFarm with `NgcFarmAPI.ItemValue` (API 
    conjured items, slots already in the mail (locked). Same items are grouped (`x27`); hover for the
    tooltip.
 4. **Fill Mail** switches to Send Mail, enters the banker and attaches stacks into the free
-   attachment slots, one at a time (each one confirmed by the mail events, 2 s timeout). It never
+   attachment slots, one after another with a short pause. It never
    sends: check the mail and press Send; with more stacks press Fill Mail again after sending.
    - Subject: `NgcFarm <dd.mm.yyyy>`, only when you have not typed one yourself.
    - The summary shows the mail value (all attachments, NgcFarm prices: AH after the cut or vendor).
