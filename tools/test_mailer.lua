@@ -146,6 +146,7 @@ local function check(name, fn)
     print((ok and 'ok   ' or 'FAIL ') .. name .. (ok and '' or ('\n     ' .. tostring(err))))
     if not ok then failed = failed + 1 end
 end
+local function plain(t) return (t:gsub('|c%x%x%x%x%x%x%x%x', ''):gsub('|r', '')) end
 local function visibleRows(list) local t = {}; for _, r in ipairs(list.rows) do if r.shown and r.data then t[#t + 1] = r.data.id end end; return table.concat(t, ',') end
 local function event(name) M._events.scripts.OnEvent(M._events, name) end
 local function attachedCount() local n = 0; for _ in pairs(attached) do n = n + 1 end; return n end
@@ -467,16 +468,33 @@ check('history: totals and one row per day on the module page', function()
     local page = M.page
     page.tabHistory.scripts.OnClick(page.tabHistory)
     assert(page.historyView:IsShown() and not page.main:IsShown())
-    assert(page.historyRows[1].day.text == '25.11.2026' and page.historyRows[1].mails.text == '3')
+    assert(plain(page.historyRows[1].day.text):find('+ 25.11.2026', 1, true) and page.historyRows[1].mails.text == '3', page.historyRows[1].day.text)
     assert(page.historyRows[2].value.text:find('2500c', 1, true) and page.historyRows[2].value.text:find('2000c gold', 1, true))
     assert(page.historyRows[4].day.text == '' and page.historyTotals.text:find('All: ', 1, true))
+    -- a click on a day lists its mails (newest first); a mail can be deleted on its own
+    local hit = page.historyRows[1].hit
+    hit.scripts.OnClick(hit)
+    assert(plain(page.historyRows[1].day.text):find('– 25.11.2026', 1, true))
+    assert(plain(page.historyRows[2].day.text):find('12:00', 1, true) and plain(page.historyRows[2].day.text):find('Farmer', 1, true))
+    assert(plain(page.historyRows[5].day.text):find('+ 22.11.2026', 1, true), 'the next day after its 3 mails')
+    page.historyRows[2].hit.scripts.OnEnter(page.historyRows[2].hit)          -- mail tooltip: items
+    page.historyRows[3].del.scripts.OnClick(page.historyRows[3].del)
+    assert(page.historyRows[3].del.text.text:find('Click again', 1, true) and #db.mailer.history == 5)
+    local doomed = page.historyRows[3].del.entry.mail
+    page.historyRows[3].del.scripts.OnClick(page.historyRows[3].del)
+    assert(#db.mailer.history == 4, 'one mail deleted')
+    for _, e in ipairs(db.mailer.history) do assert(e ~= doomed) end
+    assert(page.historyRows[1].mails.text == '2' and plain(page.historyRows[4].day.text):find('+ 22.11.2026', 1, true))
+    hit.scripts.OnClick(hit)
+    assert(plain(page.historyRows[1].day.text):find('+ 25.11.2026', 1, true) and plain(page.historyRows[2].day.text):find('22.11.2026', 1, true), 'closed again')
+    db.mailer.history[#db.mailer.history + 1] = doomed
     -- delete a day: the first click asks, the second deletes
     local del = page.historyRows[2].del
     assert(del.text.text:find('x', 1, true) and not page.historyRows[4].del.shown)
     del.scripts.OnClick(del)
     assert(del.text.text:find('Click again to delete', 1, true) and #db.mailer.history == 5, 'asks first')
     del.scripts.OnClick(del)
-    assert(#db.mailer.history == 4 and page.historyRows[2].day.text ~= days[2].label, 'that day is gone')
+    assert(#db.mailer.history == 4 and not plain(page.historyRows[2].day.text):find(days[2].label, 1, true), 'that day is gone')
     assert(page.historyRows[3].day.text == '' and page.historyRows[2].del.text.text == '|cffff3b3bx|r')
     -- clear all: twice as well; switching tabs drops a pending confirmation
     page.historyClear.scripts.OnClick(page.historyClear)
@@ -488,9 +506,9 @@ check('history: totals and one row per day on the module page', function()
     -- many days scroll with the mouse wheel
     for i = 1, 20 do db.mailer.history[i] = {t = now - i * 86400, to = 'Bankalt', stacks = 1, value = 10, items = {}} end
     M.Refresh()
-    assert(page.historyRows[1].day.text == os.date('%d.%m.%Y', now - 86400) and page.historyNote.text:find('Days 1-16 of 20', 1, true))
+    assert(plain(page.historyRows[1].day.text):find(os.date('%d.%m.%Y', now - 86400), 1, true) and page.historyNote.text:find('Rows 1-16 of 20', 1, true))
     page.historyView.scripts.OnMouseWheel(page.historyView, -1)
-    assert(page.historyOffset == 3 and page.historyRows[1].day.text == os.date('%d.%m.%Y', now - 4 * 86400))
+    assert(page.historyOffset == 3 and plain(page.historyRows[1].day.text):find(os.date('%d.%m.%Y', now - 4 * 86400), 1, true))
     page.historyView.scripts.OnMouseWheel(page.historyView, -10)
     assert(page.historyOffset == 4, 'stops at the last day')
     db.mailer.history = {}

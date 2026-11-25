@@ -1,5 +1,9 @@
 # NgcFarm Mailer changelog
 
+## 0.4.3 (2026-11-25)
+- History: a click on a day lists its mails (time, sender, stacks, value; tooltip with the items);
+  each mail has its own red x (click twice).
+
 ## 0.4.2 (2026-11-25)
 - History: delete a day (red x, click twice) or the whole history (Clear history, click twice);
   more than 16 days scroll with the mouse wheel.
