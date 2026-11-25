@@ -7,7 +7,7 @@ local _, ns = ...
 --    the mail events); it never sends
 --  * Ignored: its own tab here and on the module page (same data); Restore brings an item back
 -- Banker and ignored items are kept per character in NgcFarmDB.modules.mailer.chars["Name-Realm"].
-local Mailer = {VERSION = '0.3.2'}
+local Mailer = {VERSION = '0.3.3'}
 ns.Mailer = Mailer
 _G.NgcFarmMailer = Mailer
 
@@ -339,6 +339,48 @@ end
 
 function Mailer.Filling() return fill ~= nil end
 
+-- Value of everything attached to the mail (also what was there before Fill Mail), priced the way
+-- NgcFarm prices items (NgcFarmAPI.ItemValue, API 2+). Returns copper, attachments without a price.
+local function attachment(i)
+    local r = {GetSendMailItem(i)}
+    if not r[1] then return nil end
+    local id, count
+    if GetSendMailItemLink then
+        local link = GetSendMailItemLink(i)
+        id = link and tonumber(link:match('item:(%d+)'))
+    end
+    if type(r[2]) == 'number' and type(r[4]) == 'number' then      -- name, itemID, texture, count, ...
+        id, count = id or r[2], r[4]
+    else                                                            -- older: name, texture, count, ...
+        count = r[3]
+    end
+    return id, tonumber(count) or 1
+end
+function Mailer.MailValue()
+    if not (API and API.ItemValue and GetSendMailItem) then return nil end
+    local total, missing, any = 0, 0, false
+    for i = 1, ATTACHMENTS_MAX_SEND or 12 do
+        local id, count = attachment(i)
+        if count then
+            any = true
+            local v = id and API.ItemValue(id, count)
+            if type(v) == 'number' then total = total + v else missing = missing + 1 end
+        end
+    end
+    if not any then return nil end
+    return total, missing
+end
+local function valueText()
+    local total, missing = Mailer.MailValue()
+    if not total then return '' end
+    local money = API.Money and API.Money(total) or tostring(total)
+    if missing > 0 then
+        if total == 0 then return ' Mail value: no prices.' end
+        return (' Mail value: %s (%s without a price).'):format(money, plural(missing, 'item'))
+    end
+    return (' Mail value: %s.'):format(money)
+end
+
 local function say(msg)
     Mailer.message = msg
     Mailer.RefreshFrame()
@@ -365,7 +407,7 @@ function Mailer.Fill()
     if draftMoney() > 0 then return false, 'This mail has gold in it. Send it or clear the gold first.' end
     if to == '' and box then box:SetText(banker) end
     local free = freeAttachCount()
-    if free == 0 then return true, 'The mail is full. Send it, then press Fill Mail again.', 0 end
+    if free == 0 then return true, 'The mail is full.' .. valueText() .. ' Send it, then press Fill Mail again.', 0 end
     local _, stacks = Mailer.Scan()
     if #stacks == 0 then return true, 'Nothing to attach.', 0 end
     Mailer.SetSubject()                  -- before attaching, so the game does not put an item name there
@@ -386,7 +428,7 @@ function Mailer.FinishFill(reason)
     elseif s.added == 0 then
         msg = s.failed > 0 and 'No item could be attached.' or 'Nothing to attach.'
     else
-        msg = ('Attached %s for |cff%s%s|r. Check the mail and press Send.'):format(plural(s.added, 'stack'), GOLD_HEX, s.banker)
+        msg = ('Attached %s for |cff%s%s|r.%s Check the mail and press Send.'):format(plural(s.added, 'stack'), GOLD_HEX, s.banker, valueText())
     end
     local left = #s.queue
     if not reason and left > 0 then msg = msg .. (' %d more: send, then Fill Mail again.'):format(left) end

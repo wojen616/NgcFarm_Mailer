@@ -1,5 +1,9 @@
 # NgcFarm Mailer changelog
 
+## 0.3.3 (2026-11-25)
+- The Fill Mail summary shows the mail value: every attachment priced the way NgcFarm prices
+  items (needs NgcFarm with NgcFarmAPI.ItemValue); items without a price are counted.
+
 ## 0.3.2 (2026-11-25)
 - Fill Mail writes the subject "NgcFarm <dd.mm.yyyy>" when you have not typed one (empty, the
   game's item-name subject, or an earlier Mailer subject); a subject you typed stays.

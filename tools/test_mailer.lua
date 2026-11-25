@@ -79,7 +79,7 @@ C_Container = {
 local attached = {}
 local refuse = {}                                            -- item ids the mail refuses
 lost = false
-function GetSendMailItem(i) local a = attached[i]; return a and names[a.id] or nil end
+function GetSendMailItem(i) local a = attached[i]; if not a then return nil end; return names[a.id], a.id, 100 + a.id, bags[a.bag][a.slot].n, 1, true end
 function ClickSendMailItemButton(i)
     assert(Cursor, 'an item on the cursor')
     local s = bags[Cursor.bag][Cursor.slot]
@@ -111,6 +111,8 @@ NgcFarmAPI = {
         button = function(parent, text, x, y, w, fn) local b = CreateFrame('Button', nil, parent); b.text = text; b:SetScript('OnClick', fn); return b end,
         edit = function(parent) return CreateFrame('EditBox', nil, parent) end,
         skin = noop},
+    Money = function(c) return c .. 'c' end,
+    ItemValue = function(id, count) local unit = ({[2589] = 10, [4306] = 50, [2318] = 30, [3371] = 1})[id]; return unit and unit * count end,
 }
 -- 0.2.0 data (one banker / ignore list for the account) is moved to the first character.
 NgcFarmAPI.DB('mailer').banker = 'Oldbank'
@@ -268,6 +270,8 @@ check('Fill Mail: Send Mail tab, banker, stacks attached one per confirmation; n
     assert(attachedCount() == 4, 'linen x2, silk, silverleaf: ' .. attachedCount())
     for _, a in pairs(attached) do assert(not (a.bag == 1 and a.slot == 1), 'ignored leather not attached') end
     assert(f.status:GetText():find('Attached 4 stacks', 1, true), f.status:GetText())
+    -- linen 20*10 + 7*10, silk 20*50; silverleaf has no price
+    assert(f.status:GetText():find('Mail value: 1270c (1 item without a price).', 1, true), f.status:GetText())
     assert(f.fill.enabledFlag == true)
     M.Unignore(2318)
 end)
@@ -281,7 +285,15 @@ check('Fill Mail keeps existing attachments and only fills free slots up to the 
     assert(attachedCount() == 12)
     assert(M.message:find('Attached 8 stacks', 1, true) and M.message:find('more: send', 1, true), M.message)
     ok, msg = M.Fill()
-    assert(ok and msg:find('full', 1, true), msg)
+    assert(ok and msg:find('full', 1, true) and msg:find('Mail value: ', 1, true), msg)
+    local total, missing = M.MailValue()
+    assert(total == 1270 + 15 * 30 + 7 * 1000 and missing == 1, tostring(total))   -- + leather + 7 silk
+    clearMail()
+    assert(M.MailValue() == nil, 'empty mail: no value')
+    local itemValue = NgcFarmAPI.ItemValue; NgcFarmAPI.ItemValue = nil
+    M.Fill(); runFill()
+    assert(not M.message:find('Mail value', 1, true), 'older NgcFarm without ItemValue: no value line')
+    NgcFarmAPI.ItemValue = itemValue
     clearMail()
 end)
 

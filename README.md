@@ -20,6 +20,7 @@ sidebar under **Modules**. Without this addon NgcFarm simply shows no modules.
    attachment slots, one at a time (each one confirmed by the mail events, 2 s timeout). It never
    sends: check the mail and press Send; with more stacks press Fill Mail again after sending.
    - Subject: `NgcFarm <dd.mm.yyyy>`, only when you have not typed one yourself.
+   - The summary shows the mail value (all attachments, NgcFarm prices: AH after the cut or vendor).
    - It keeps the attachments already in the mail and fills only the free slots.
    - It stops, changing nothing, when the mail is for someone else, has gold or COD, or an item is
      on the cursor; and it stops when the mailbox is closed.
