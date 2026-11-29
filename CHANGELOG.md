@@ -1,5 +1,8 @@
 # NgcFarm Mailer changelog
 
+## 0.8.2 — Gold only tooltip (2026-11-29)
+- The Gold only tooltip reads "Collect gold. Leave items in the mailbox." (same wording as NgcFarm 2.18.0).
+
 ## 0.8.1 — Finances fixes (2026-11-29)
 - The Mailer frame always gets its compact size and place beside the mailbox back when you leave
   Finances: on Items / Ignored, when you close the frame and when the mailbox closes (it then reopens

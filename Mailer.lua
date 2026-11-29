@@ -12,7 +12,7 @@ local _, ns = ...
 --  * Finances (Finance.lua, FinanceUI.lua): money taken from mail, AH sales, auctions back,
 --    forecast and goal; a tab in the frame (which widens for it) and on the module page
 -- Banker and ignored items are kept per character in NgcFarmDB.modules.mailer.chars["Name-Realm"].
-local Mailer = {VERSION = '0.8.1'}
+local Mailer = {VERSION = '0.8.2'}
 ns.Mailer = Mailer
 _G.NgcFarmMailer = Mailer
 
@@ -947,7 +947,7 @@ local function paintSort(b)
 end
 
 -- The Gold only switch (Take All), on the mailbox frame and the module page: same saved data.
-local GOLD_TIP = 'Collect money only. Leave items in the mailbox.'
+local GOLD_TIP = 'Collect gold. Leave items in the mailbox.'
 local function goldTooltip(self)
     if not GameTooltip then return end
     GameTooltip:SetOwner(self, 'ANCHOR_RIGHT'); GameTooltip:SetText('Gold only')
