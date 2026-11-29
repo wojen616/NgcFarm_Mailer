@@ -1,6 +1,19 @@
 # NgcFarm Mailer changelog
 
-## 0.6.0 — Take All: Auction House filters (2026-11-29)
+## 0.7.0 — Take All: Gold only (2026-11-29)
+- The two Auction House filters of 0.6.0 (never released) are gone, with their mail recognition
+  and settings (`takeAH`, `takeExpired`, `ahSenders` are cleared; they do not turn Gold only on).
+- New switch **Gold only** next to Take All (mailbox frame and module page, same account-wide
+  setting `goldOnly`, off by default). On: Take All takes only the money (`TakeInboxMoney`) from
+  every mail that has money, any sender; items stay in the mailbox, mails without money are
+  skipped, COD is never paid, full bags do not stop it. Off: Take All as before (NgcFarm mail,
+  items and gold). Tooltip: "Collect money only. Leave items in the mailbox."
+- The count on Take All and next to the switch follows the mode ("No mail with money." when there
+  is none). Every take checks its mail again (indexes move); a closed mailbox stops it; money that
+  does not come stops after 3 tries. The switch is locked while Take All runs.
+- Fill Mail, the item list and ignored items are unchanged. No change in NgcFarm needed.
+
+## 0.6.0 — Take All: Auction House filters (2026-11-29, not released; replaced by 0.7.0)
 - Two switches next to Take All (mailbox frame and module page, same account-wide setting, both
   off by default, so nothing changes until you turn one on):
   - **AH mail only**: Take All takes recognised mail from the Alliance and Horde Auction House

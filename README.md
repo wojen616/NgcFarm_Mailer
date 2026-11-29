@@ -28,15 +28,12 @@ sidebar under **Modules**; values need NgcFarm with `NgcFarmAPI.ItemValue` (API 
      *Fill the next mail after you send one*, on by default).
 5. **Take All** (on the banker) takes the items and gold from mail whose subject starts with
    `NgcFarm`, one at a time; COD mail is never touched. It stops on full bags.
-   Two switches under the buttons (also on the module page, same setting, both off by default)
-   make it take **Auction House mail** instead:
-   - *AH mail only*: recognised mail from the Alliance or Horde Auction House (sold, bought,
-     outbid, expired, cancelled);
-   - *Expired auctions only*: the items of auctions that expired unsold, from a recognised AH;
-   - both: expired auctions from the Alliance or Horde AH only.
-   Mail that is not recognised for sure stays in the inbox; nothing is deleted, COD is never paid.
-   The frame shows how many mails match, or *No mail matches the filters.* The switches are locked
-   while Take All runs. See *Auction House mail* below for how mail is recognised.
+   With the switch **Gold only** (under the buttons and on the module page, same setting, off by
+   default) it takes only the money, from every mail that has money (any sender, not only NgcFarm
+   or Auction House mail), with `TakeInboxMoney`: items stay in the mailbox, mails without money are
+   skipped, COD is never paid, full bags do not matter. The game removes a mail once it is empty;
+   Mailer never deletes mail. The count next to the switch and on the button follows the mode.
+   The switch is locked while Take All runs.
 6. Each row shows the item's **NgcFarm value** (AH after the cut or vendor, the price source from
    NgcFarm Options); the total is under the list. Sort by value (Fill Mail then takes the most
    valuable first) or by name.
@@ -51,34 +48,8 @@ mail sent to the banker by any of your characters. A click on a day lists its ma
 tooltip lists the items). The red x deletes a day or a single mail, **Clear history** deletes all (both ask with a
 second click); more than 16 days scroll with the mouse wheel.
 
-### Auction House mail
-
-The Classic client has no "this is AH mail" flag, so a mail counts as AH mail only when all of
-this fits:
-
-- **system mail**: not from a GM, not returned, and it cannot be answered (`canReply` from
-  `GetInboxHeaderInfo`; player mail can always be answered);
-- the **subject** matches exactly one of the client's own AH subject strings, in the client's
-  language (`AUCTION_EXPIRED_MAIL_SUBJECT`, `AUCTION_REMOVED_MAIL_SUBJECT`, `AUCTION_SOLD_MAIL_SUBJECT`,
-  `AUCTION_WON_MAIL_SUBJECT`, `AUCTION_OUTBID_MAIL_SUBJECT`, `AUCTION_INVOICE_MAIL_SUBJECT`), from the
-  start to the end; two strings that both fit count as not recognised;
-- the **sender** is a known Auction House: *Alliance Auction House*, *Horde Auction House*,
-  *Blackwater Auction House* (neutral) on English clients; on other languages the name is learned
-  from a mail with an auction invoice (`GetInboxInvoiceInfo`, only the AH sends those), and its
-  side from the client's `FACTION_ALLIANCE` / `FACTION_HORDE` inside the name;
-- the contents fit the kind: an expired auction has items, no gold and no invoice; a sale has an
-  invoice "seller" and gold, a purchase an invoice "buyer" and items.
-
-Limits: the client has no global string for the AH sender names, so on a non-English client the
-filters recognise nothing until a sale or purchase from that AH has been in the inbox once (with
-a filter on); when the learned name does not contain the faction word (e.g. a grammatical form
-of it), that AH counts as "AH, side unknown": *Expired auctions only* takes its expired auctions,
-*AH mail only* does not. The neutral sender name and the subject strings of WoW Forever are taken
-from the client and the English names above; not checked in the game yet.
-
 Saved data: `NgcFarmDB.modules.mailer` → `chars["Name-Realm"] = {banker, ignored = {[itemID] = {name, link, icon}}}`,
-`frameOpen` (the frame reopens with the mailbox when you left it open), `sort`, `refill`,
-`takeAH` / `takeExpired` (Take All filters, account-wide), `ahSenders` (AH sender names learned from invoices),
+`frameOpen` (the frame reopens with the mailbox when you left it open), `sort`, `refill`, `goldOnly`,
 `history` (last 1000 mails to the banker: time, from, to, stacks, items, value, gold).
 
 ## Installation

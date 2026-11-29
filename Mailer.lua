@@ -7,10 +7,10 @@ local _, ns = ...
 --    the mail events); it never sends
 --  * Ignored: its own tab here and on the module page (same data); Restore brings an item back
 --  * after you send a Mailer mail, the next one is filled (option); Take All on the banker
---    (NgcFarm mail, or Auction House mail with the AH filters: all AH mail / expired auctions)
+--    (NgcFarm mail; with Gold only just the money, from any mail, items stay in the mailbox)
 --  * values per item (NgcFarm prices), a history of what went to the banker
 -- Banker and ignored items are kept per character in NgcFarmDB.modules.mailer.chars["Name-Realm"].
-local Mailer = {VERSION = '0.6.0'}
+local Mailer = {VERSION = '0.7.0'}
 ns.Mailer = Mailer
 _G.NgcFarmMailer = Mailer
 
@@ -85,6 +85,8 @@ local function moduleDB()
     local m = API and API.DB('mailer') or Mailer._db
     if not m then m = {}; Mailer._db = m end
     if type(m.chars) ~= 'table' then m.chars = {} end
+    -- 0.6.0 (never released) had Auction House filters; they mean something else than Gold only.
+    m.takeAH, m.takeExpired, m.ahSenders = nil, nil, nil
     return m
 end
 local scratch = {ignored = {}}              -- before the character name is known
@@ -527,189 +529,47 @@ function Mailer.Step()
 end
 
 ---------------------------------------------------------------------------------------------
--- Auction House mail. The client has no "this is AH mail" flag, so a mail counts as AH mail
--- only when everything agrees:
---  * system mail: not from a GM, not returned, and no Reply (canReply false, when the client
---    says; player mail can always be answered);
---  * the subject matches exactly one of the client's own AH subject templates (GlobalStrings
---    AUCTION_EXPIRED_MAIL_SUBJECT etc., in the client's language), anchored at both ends;
---  * the sender is a known AH sender: the enUS names, or a name learned from a mail with an
---    auction invoice (GetInboxInvoiceInfo: players cannot create one), in any language;
---  * money / attachments / invoice fit the kind (an expired auction returns items, no gold).
--- Anything that does not fit is "not recognised" and stays in the inbox while a filter is on.
----------------------------------------------------------------------------------------------
-local AH_SUBJECTS = {           -- kind -> GlobalStrings name (read when used: the client's language)
-    {'expired', 'AUCTION_EXPIRED_MAIL_SUBJECT'}, {'cancelled', 'AUCTION_REMOVED_MAIL_SUBJECT'},
-    {'sold', 'AUCTION_SOLD_MAIL_SUBJECT'}, {'won', 'AUCTION_WON_MAIL_SUBJECT'},
-    {'outbid', 'AUCTION_OUTBID_MAIL_SUBJECT'}, {'pending', 'AUCTION_INVOICE_MAIL_SUBJECT'},
-}
--- Known senders per client language: 'alliance', 'horde' or 'neutral' (the goblin AH).
-local AH_SENDERS = {
-    enUS = {['Alliance Auction House'] = 'alliance', ['Horde Auction House'] = 'horde',
-        ['Blackwater Auction House'] = 'neutral'},
-}
-AH_SENDERS.enGB = AH_SENDERS.enUS
-local INVOICE_KIND = {seller = 'sold', buyer = 'won', seller_temp_invoice = 'pending'}
-local LEARNED_MAX = 12
-
--- "Auction expired: %s" -> "^Auction expired: (.+)$"; nil when the string is missing or has
--- other format codes than %s.
-local patternCache = {}
-local function subjectPattern(fmt)
-    if type(fmt) ~= 'string' or fmt == '' then return nil end
-    local p = patternCache[fmt]
-    if p == nil then
-        local s = fmt:gsub('%%%d%$s', '\1'):gsub('%%s', '\1')
-        if s:find('%%') or not s:find('\1') then
-            p = false
-        else
-            p = '^' .. s:gsub('[%^%$%(%)%.%[%]%*%+%-%?]', '%%%0'):gsub('\1', '(.+)') .. '$'
-        end
-        patternCache[fmt] = p
-    end
-    return p or nil
-end
-local function subjectKind(subject)
-    if type(subject) ~= 'string' or subject == '' then return nil end
-    local found
-    for _, t in ipairs(AH_SUBJECTS) do
-        local p = subjectPattern(_G[t[2]])
-        if p and subject:find(p) then
-            if found then return nil, 'ambiguous' end          -- two templates fit: do not guess
-            found = t[1]
-        end
-    end
-    return found
-end
-Mailer.SubjectKind = subjectKind
-
-local function plainFind(s, word) return type(word) == 'string' and word ~= '' and s:find(word, 1, true) ~= nil end
--- 'alliance' / 'horde' / 'neutral' for a known sender, 'other' for a learned AH sender whose faction
--- the name does not tell, nil for anyone else.
-function Mailer.AuctionSender(sender)
-    if type(sender) ~= 'string' or sender == '' then return nil end
-    local locale = GetLocale and GetLocale() or 'enUS'
-    local kind = (AH_SENDERS[locale] or {})[sender] or AH_SENDERS.enUS[sender]
-    if kind then return kind end
-    local learned = moduleDB().ahSenders
-    if type(learned) == 'table' and learned[sender] then
-        local a, h = plainFind(sender, FACTION_ALLIANCE), plainFind(sender, FACTION_HORDE)
-        if a ~= h then return a and 'alliance' or 'horde' end
-        return 'other'
-    end
-    return nil
-end
-local function learnSender(sender)
-    local m = moduleDB()
-    if type(m.ahSenders) ~= 'table' then m.ahSenders = {} end
-    if m.ahSenders[sender] then return end
-    local n = 0
-    for _ in pairs(m.ahSenders) do n = n + 1 end
-    if n < LEARNED_MAX then m.ahSenders[sender] = true end
-end
-
-local function header(i)
-    local _, _, sender, subject, m, cod, _, count, _, returned, _, canReply, isGM = GetInboxHeaderInfo(i)
-    return sender, subject, tonumber(m) or 0, tonumber(cod) or 0, tonumber(count) or 0,
-        {returned = returned, canReply = canReply, isGM = isGM}
-end
--- Learn AH senders from the mails with an auction invoice (system mail only), before any mail is
--- classified: the sale may sit below the expired auction in the inbox.
-local function learnFromInbox()
-    if not (GetInboxInvoiceInfo and GetInboxNumItems and GetInboxHeaderInfo) then return end
-    for i = 1, GetInboxNumItems() or 0 do
-        if INVOICE_KIND[GetInboxInvoiceInfo(i)] then
-            local sender, _, _, _, _, flags = header(i)
-            if type(sender) == 'string' and sender ~= '' and not flags.isGM and not flags.returned and flags.canReply ~= true then
-                learnSender(sender)
-            end
-        end
-    end
-end
-
--- Mail i: kind ('expired', 'cancelled', 'sold', 'won', 'outbid', 'pending') and the sender's side,
--- or nil and why it is not recognised.
-function Mailer.ClassifyMail(i)
-    if not GetInboxHeaderInfo then return nil, 'no inbox' end
-    local sender, subject, m, cod, count, flags = header(i)
-    if sender == nil and subject == nil then return nil, 'no mail' end
-    if flags.isGM or flags.returned or flags.canReply == true then return nil, 'not system mail' end
-    local invoice = GetInboxInvoiceInfo and GetInboxInvoiceInfo(i)
-    local side = Mailer.AuctionSender(sender)
-    if not side then return nil, 'unknown sender' end
-    local kind, why = subjectKind(subject)
-    if why then return nil, why end
-    if not kind then
-        if not INVOICE_KIND[invoice] then return nil, 'unknown subject' end
-        kind = INVOICE_KIND[invoice]
-    end
-    if invoice ~= nil and INVOICE_KIND[invoice] ~= kind then return nil, 'invoice does not fit' end
-    if cod > 0 then return nil, 'COD' end
-    if kind == 'expired' and (m > 0 or count == 0) then return nil, 'expired without items' end
-    if (kind == 'sold' or kind == 'outbid') and count > 0 then return nil, 'items in a gold mail' end
-    if kind == 'won' and m > 0 then return nil, 'gold in a purchase' end
-    return kind, side
-end
-
----------------------------------------------------------------------------------------------
 -- Take All (on the banker): items and gold from mail whose subject starts with "NgcFarm", one
 -- take at a time, each confirmed by the inbox / bag / money events. COD mail is never touched.
--- With an AH filter on, the mail Take All takes is the AH mail the filters allow instead:
---  * "AH mail only": any recognised mail from the Alliance / Horde Auction House;
---  * "Expired auctions only": recognised expired auctions from any recognised Auction House;
---  * both: expired auctions from the Alliance / Horde Auction House.
--- The filters are account-wide (NgcFarmDB.modules.mailer.takeAH / takeExpired), off by default.
+-- Gold only (option, off by default, account-wide NgcFarmDB.modules.mailer.goldOnly): only the
+-- money, from any mail that has money (not only NgcFarm mail), with TakeInboxMoney; items stay in
+-- the mailbox and mails without money are skipped.
 ---------------------------------------------------------------------------------------------
-function Mailer.TakeFilter()
-    local m = moduleDB()
-    return {ah = m.takeAH == true, expired = m.takeExpired == true}
-end
-local function filterOn(f) return f.ah or f.expired end
-Mailer.FilterOn = function() return filterOn(Mailer.TakeFilter()) end
-function Mailer.SetTakeFilter(key, on)
-    if take then return false, 'Take All is running: the filters change when it is done.' end
-    if key ~= 'ah' and key ~= 'expired' then return false end
-    moduleDB()[key == 'ah' and 'takeAH' or 'takeExpired'] = on and true or false
+function Mailer.GoldOnly() return moduleDB().goldOnly == true end
+function Mailer.SetGoldOnly(on)
+    if take then return false, 'Take All is running: Gold only changes when it is done.' end
+    moduleDB().goldOnly = on and true or false
     Mailer.RefreshAll()
     return true
 end
 
 local function isNgcSubject(s) return type(s) == 'string' and s:find('^NgcFarm') ~= nil end
--- Mail i, as Take All with filter f sees it: true when it is in scope and has something to take.
-local function takeableAt(i, f)
-    local _, subject, m, cod, count = header(i)
-    if cod > 0 or (m == 0 and count == 0) then return false, m, count end
-    if not filterOn(f) then return isNgcSubject(subject), m, count end
-    local kind, side = Mailer.ClassifyMail(i)
-    if not kind then return false, m, count end
-    if f.expired and kind ~= 'expired' then return false, m, count end
-    if f.ah and side ~= 'alliance' and side ~= 'horde' then return false, m, count end
-    return true, m, count
+local function header(i)
+    local _, _, sender, subject, m, cod, _, count = GetInboxHeaderInfo(i)
+    return sender, subject, tonumber(m) or 0, tonumber(cod) or 0, tonumber(count) or 0
 end
-Mailer.MailMatches = function(i, f) return (takeableAt(i, f or Mailer.TakeFilter())) end
+-- Mail i as Take All sees it (goldOnly: the mode of the run): in scope with something to take,
+-- and the gold / attachments Take All may take from it (attachments: 0 in Gold only).
+local function takeableAt(i, goldOnly)
+    local _, subject, m, cod, count = header(i)
+    if cod > 0 then return false, 0, 0 end
+    if goldOnly then return m > 0, m, 0 end
+    return isNgcSubject(subject) and (m > 0 or count > 0), m, count
+end
 -- Mails in scope with something to take, and the gold / attachments in them.
-local function inboxTotals(f)
+local function inboxTotals(goldOnly)
     if not (GetInboxNumItems and GetInboxHeaderInfo) then return 0, 0, 0 end
-    f = f or Mailer.TakeFilter()
-    if filterOn(f) then learnFromInbox() end
+    if goldOnly == nil then goldOnly = Mailer.GoldOnly() end
     local mails, gold, items = 0, 0, 0
     for i = 1, GetInboxNumItems() or 0 do
-        local ok, m, count = takeableAt(i, f)
+        local ok, m, count = takeableAt(i, goldOnly)
         if ok then mails, gold, items = mails + 1, gold + m, items + count end
     end
     return mails, gold, items
 end
 function Mailer.InboxCount() return (inboxTotals()) end
 function Mailer.Taking() return take ~= nil end
--- What Take All takes, for messages: "NgcFarm mail", "Auction House mail", ...
-local function scopeName(f)
-    if f.ah and f.expired then return 'expired Alliance / Horde auctions' end
-    if f.expired then return 'expired auctions' end
-    if f.ah then return 'Auction House mail' end
-    return 'NgcFarm mail'
-end
-Mailer.ScopeName = function(f) return scopeName(f or Mailer.TakeFilter()) end
-Mailer.NO_MATCH = 'No mail matches the filters.'
+local function scopeName(goldOnly) return goldOnly and 'mail' or 'NgcFarm mail' end
 
 -- Free slots in general bags (profession bags only take their own kind of goods).
 local function freeBagSlots()
@@ -728,13 +588,13 @@ function Mailer.TakeAll()
     if fill then return false, 'Fill Mail is still attaching items.' end
     if not Mailer.mailboxOpen then return false, 'Open a mailbox first.' end
     if cursorBusy() then return false, 'Put down the item on your cursor first.' end
-    local f = Mailer.TakeFilter()             -- fixed for the whole run (the checkboxes are locked)
-    if inboxTotals(f) == 0 then
-        return true, filterOn(f) and Mailer.NO_MATCH or 'No NgcFarm mail with items or gold.'
+    local goldOnly = Mailer.GoldOnly()        -- fixed for the whole run (the switch is locked)
+    if inboxTotals(goldOnly) == 0 then
+        return true, goldOnly and 'No mail with money to take.' or 'No NgcFarm mail with items or gold.'
     end
-    take = {items = 0, gold = 0, tries = 0, token = 0, filter = f}
-    Mailer.message = ('Taking %s…'):format(scopeName(f))
-    Mailer.RefreshAll()                       -- locks the filter checkboxes
+    take = {items = 0, gold = 0, tries = 0, token = 0, goldOnly = goldOnly}
+    Mailer.message = goldOnly and 'Taking the money from your mail…' or 'Taking NgcFarm mail…'
+    Mailer.RefreshAll()                       -- locks the Gold only switch
     Mailer.TakeStep()
     return true, nil, 'started'
 end
@@ -743,7 +603,7 @@ function Mailer.FinishTake(reason)
     local t = take
     if not t then return end
     take = nil
-    local scope = scopeName(t.filter)
+    local scope = scopeName(t.goldOnly)
     local got = {}
     if t.items > 0 then got[#got + 1] = plural(t.items, 'stack') end
     if t.gold > 0 then got[#got + 1] = money(t.gold) end
@@ -751,12 +611,14 @@ function Mailer.FinishTake(reason)
     if reason == 'closed' then msg = 'Take All stopped: the mailbox was closed. ' .. msg
     elseif reason == 'full' then msg = msg .. ' Your bags are full.'
     elseif reason == 'stuck' then msg = msg .. ' The mailbox did not answer; try again.' end
-    local left = inboxTotals(t.filter)
+    if t.goldOnly and t.gold > 0 then msg = msg .. ' Items stay in the mailbox.' end
+    local left = inboxTotals(t.goldOnly)
     if reason ~= 'closed' and left > 0 then
-        msg = msg .. (' %s left.'):format(filterOn(t.filter) and plural(left, 'matching mail') or plural(left, 'NgcFarm mail'))
+        msg = msg .. (' %s left.'):format(t.goldOnly and ('%d mail%s with money'):format(left, left == 1 and '' or 's')
+            or plural(left, 'NgcFarm mail'))
     end
     say(msg)
-    Mailer.Refresh()                          -- unlocks the checkboxes on the module page too
+    Mailer.Refresh()                          -- unlocks the switch on the module page too
 end
 
 function Mailer.TakeStep()
@@ -766,12 +628,12 @@ function Mailer.TakeStep()
     if not Mailer.mailboxOpen then return Mailer.FinishTake('closed') end
     if t.tries >= 3 then return Mailer.FinishTake('stuck') end
     -- Every step looks at the inbox afresh: indexes move when a mail is emptied or new mail comes
-    -- in, so the mail (and the filter) is checked again right before each take. From the last mail
-    -- down: an emptied mail disappears without moving the ones before it.
+    -- in, so the mail (COD, money, subject) is checked again right before each take. From the last
+    -- mail down: an emptied mail disappears without moving the ones before it.
     for i = GetInboxNumItems() or 0, 1, -1 do
-        local ok, m = takeableAt(i, t.filter)
+        local ok, m = takeableAt(i, t.goldOnly)
         if ok then
-            local _, gold, items = inboxTotals(t.filter)
+            local _, gold, items = inboxTotals(t.goldOnly)
             local function arm()
                 t.token = t.token + 1
                 local token, waited = t.token, 0
@@ -785,7 +647,8 @@ function Mailer.TakeStep()
                 end
                 after(TAKE_CHECK, check)
             end
-            if m > 0 then arm(); TakeInboxMoney(i); return end
+            if m > 0 then arm(); TakeInboxMoney(i); return end    -- the money only, never AutoLootMailItem
+            if t.goldOnly then break end                           -- (not reached: no money = not in scope)
             if freeBagSlots() == 0 then return Mailer.FinishTake('full') end
             for a = 1, ATTACHMENTS_MAX_RECEIVE or 16 do
                 if GetInboxItem(i, a) then arm(); TakeInboxItem(i, a); return end
@@ -800,7 +663,7 @@ end
 function Mailer.TakeConfirm(timeout)
     local t = take
     if not (t and t.wait) then return true end
-    local _, gold, items = inboxTotals(t.filter)
+    local _, gold, items = inboxTotals(t.goldOnly)
     if gold < t.wait.gold or items < t.wait.items then
         t.gold = t.gold + math.max(0, t.wait.gold - gold)
         t.items = t.items + math.max(0, t.wait.items - items)
@@ -1077,59 +940,45 @@ local function paintSort(b)
     end
 end
 
--- The AH filter switches (Take All), on the mailbox frame and the module page: same saved data.
-local FILTER_TIPS = {
-    ah = {'Auction House mail only', {
-        'Take All takes only system mail from the Alliance and Horde Auction House (sold, bought, outbid, expired, cancelled) instead of NgcFarm mail.',
-        'With "Expired auctions only" on as well: only expired auctions from the Alliance or Horde Auction House.',
-        'Mail it cannot recognise for sure stays in the inbox. Nothing is deleted, COD is never paid.'}},
-    expired = {'Expired auctions only', {
-        'Take All takes only the items of auctions that expired unsold, from a recognised Auction House.',
-        'Cancelled auctions, purchases, sale gold and player mail stay in the inbox.',
-        'With "AH mail only" on as well: only from the Alliance or Horde Auction House.'}},
-}
-local function filterTooltip(self, key)
+-- The Gold only switch (Take All), on the mailbox frame and the module page: same saved data.
+local GOLD_TIP = 'Collect money only. Leave items in the mailbox.'
+local function goldTooltip(self)
     if not GameTooltip then return end
-    local tip = FILTER_TIPS[key]
-    GameTooltip:SetOwner(self, 'ANCHOR_RIGHT'); GameTooltip:SetText(tip[1])
-    for _, line in ipairs(tip[2]) do GameTooltip:AddLine(line, 1, 1, 1, true) end
+    GameTooltip:SetOwner(self, 'ANCHOR_RIGHT'); GameTooltip:SetText('Gold only')
+    GameTooltip:AddLine(GOLD_TIP, 1, 1, 1, true)
     if take then GameTooltip:AddLine('Locked while Take All runs.', 1, .35, .35, true) end
     GameTooltip:Show()
 end
-local function filterToggle(parent, key, x, y)
+local function goldToggle(parent, x, y)
     local U = ui()
     local c
     if U.toggle then c = U.toggle(parent, x, y) else
         c = CreateFrame('CheckButton', nil, parent, 'UICheckButtonTemplate'); c:SetPoint('TOPLEFT', x, y - 2); c:SetSize(22, 22)
     end
-    c.filterKey = key
+    c.isGoldToggle = true
     c:SetScript('OnClick', function(self)
-        local ok = Mailer.SetTakeFilter(key, self:GetChecked())
-        if not ok then self:SetChecked(Mailer.TakeFilter()[key]) end      -- locked: undo the click
+        if not Mailer.SetGoldOnly(self:GetChecked()) then self:SetChecked(Mailer.GoldOnly()) end   -- locked: undo the click
         try(self, 'Paint')
     end)
-    c:SetScript('OnEnter', function(self) filterTooltip(self, key) end)
+    c:SetScript('OnEnter', goldTooltip)
     c:SetScript('OnLeave', function() if GameTooltip then GameTooltip:Hide() end end)
     return c
 end
-local function paintFilters(list)
-    local f = Mailer.TakeFilter()
+-- {switch, its label}: state from the saved setting, locked (dimmed) while Take All runs.
+local function paintGold(list)
     for _, c in ipairs(list) do
-        if c.filterKey then
-            c:SetChecked(f[c.filterKey]); try(c, 'Paint')
+        if c.isGoldToggle then
+            c:SetChecked(Mailer.GoldOnly()); try(c, 'Paint')
             setEnabled(c, not take)
-            try(c, 'SetAlpha', take and .45 or 1)
-        else
-            try(c, 'SetAlpha', take and .45 or 1)                          -- its label
         end
+        try(c, 'SetAlpha', take and .45 or 1)
     end
 end
-local function filterSummary()
-    local f = Mailer.TakeFilter()
-    if not filterOn(f) then return '' end
-    local n = Mailer.InboxCount()
-    if n == 0 then return Mailer.NO_MATCH end
-    return ('Take All: %s (%s).'):format(plural(n, 'mail'), scopeName(f))
+local function goldSummary()
+    if not Mailer.GoldOnly() then return '' end
+    local n, gold = inboxTotals(true)
+    if n == 0 then return 'No mail with money.' end
+    return ('%d mail%s, %s'):format(n, n == 1 and '' or 's', money(gold))
 end
 
 ---------------------------------------------------------------------------------------------
@@ -1170,10 +1019,9 @@ function Mailer.MailboxFrame()
     f.take:SetScript('OnEnter', function(self)
         if not GameTooltip then return end
         GameTooltip:SetOwner(self, 'ANCHOR_RIGHT'); GameTooltip:SetText('Take All')
-        local flt = Mailer.TakeFilter()
-        if filterOn(flt) then
-            GameTooltip:AddLine(('Takes the items and gold from %s (the filters below). Other mail stays in the inbox; COD mail is never touched.'):format(scopeName(flt)), 1, 1, 1, true)
-            if Mailer.InboxCount() == 0 then GameTooltip:AddLine(Mailer.NO_MATCH, 1, .82, .4, true) end
+        if Mailer.GoldOnly() then
+            GameTooltip:AddLine('Gold only: takes the money from every mail that has money. Items stay in the mailbox; COD mail is never touched.', 1, 1, 1, true)
+            if Mailer.InboxCount() == 0 then GameTooltip:AddLine('No mail with money.', 1, .82, .4, true) end
         else
             GameTooltip:AddLine('Takes the items and gold from mail whose subject starts with "NgcFarm". COD mail is never touched.', 1, 1, 1, true)
         end
@@ -1184,16 +1032,14 @@ function Mailer.MailboxFrame()
         local _, msg = Mailer.Fill()
         if msg then say(msg) else Mailer.RefreshFrame() end
     end)
-    -- Take All filters (Auction House mail), right under the Take All / Fill Mail buttons.
-    f.filterAH = filterToggle(f, 'ah', 12, -80)
-    f.filterAHLabel = label(f, 'AH mail only', 54, -83, 80, 12)
-    f.filterExpired = filterToggle(f, 'expired', 140, -80)
-    f.filterExpiredLabel = label(f, 'Expired auctions only', 182, -83, 150, 12)
-    f.filters = {f.filterAH, f.filterAHLabel, f.filterExpired, f.filterExpiredLabel}
-    f.filterInfo = label(f, '', 12, -105, 300, 11); try(f.filterInfo, 'SetTextColor', T.dim[1], T.dim[2], T.dim[3])
-    f.tabItems = button(f, 'Items', 12, -122, 96, function() Mailer.SetView('items') end)
-    f.tabIgnored = button(f, 'Ignored', 112, -122, 120, function() Mailer.SetView('ignored') end)
-    f.list = makeList(f, 10, -156, 300, 200)
+    -- Take All: Gold only, right under the Take All / Fill Mail buttons; what it would take next to it.
+    f.gold = goldToggle(f, 12, -80)
+    f.goldLabel = label(f, 'Gold only', 54, -83, 70, 12)
+    f.goldSwitch = {f.gold, f.goldLabel}
+    f.goldInfo = label(f, '', 128, -84, 200, 11); try(f.goldInfo, 'SetTextColor', T.dim[1], T.dim[2], T.dim[3])
+    f.tabItems = button(f, 'Items', 12, -110, 96, function() Mailer.SetView('items') end)
+    f.tabIgnored = button(f, 'Ignored', 112, -110, 120, function() Mailer.SetView('ignored') end)
+    f.list = makeList(f, 10, -144, 300, 200)
     f.status = label(f, '', 12, -300, 200, 12); try(f.status, 'SetTextColor', T.dim[1], T.dim[2], T.dim[3])
     f.total = label(f, '', 12, -320, 200, 12)
     f.sort = textButton(f, 90, function() Mailer.ToggleSort() end)
@@ -1222,8 +1068,8 @@ function Mailer.Layout()
     try(f.to, 'SetWidth', w - 244)
     place(f.take, 'TOPLEFT', w - 224, -48)
     place(f.fill, 'TOPLEFT', w - 116, -48)
-    try(f.filterInfo, 'SetWidth', w - 24)
-    f.list:Resize(w - 20, h - 156 - 66)
+    try(f.goldInfo, 'SetWidth', w - 140)
+    f.list:Resize(w - 20, h - 144 - 66)
     place(f.status, 'TOPLEFT', 12, -(h - 60)); try(f.status, 'SetWidth', w - 24)
     place(f.total, 'TOPLEFT', 12, -(h - 24)); try(f.total, 'SetWidth', w - 120)
     place(f.sort, 'TOPLEFT', w - 102, -(h - 24))
@@ -1266,8 +1112,8 @@ function Mailer.RefreshFrame()
     local inbox = Mailer.InboxCount()
     setEnabled(f.take, Mailer.mailboxOpen and not fill and not take and inbox > 0)
     f.take:SetText(take and 'Taking…' or (inbox > 0 and ('Take All (%d)'):format(inbox) or 'Take All'))
-    paintFilters(f.filters)
-    f.filterInfo:SetText(Mailer.mailboxOpen and filterSummary() or '')
+    paintGold(f.goldSwitch)
+    f.goldInfo:SetText(Mailer.mailboxOpen and goldSummary() or '')
     local list, stacks, info
     if (fill or take) and Mailer.lastScan then
         list, stacks, info = (table.unpack or unpack)(Mailer.lastScan)          -- busy: no bag rescan on every event
@@ -1340,16 +1186,11 @@ function Mailer.Build(page, api)
     label(main, 'Fill the next mail after you send one', 72, -128, 320, 13)
     local refillNote = label(main, 'When more stacks are left, Fill Mail runs again right after a send. You still press Send.', 400, -129, 560, 12)
     refillNote:SetTextColor(T.dim[1], T.dim[2], T.dim[3])
-    local takeHead = label(main, 'TAKE ALL: AUCTION HOUSE MAIL', 22, -164, 400, 12); takeHead:SetTextColor(g[1], g[2], g[3])
-    page.filterAH = filterToggle(main, 'ah', 22, -186)
-    page.filterAHLabel = label(main, 'Auction House mail only', 72, -188, 320, 13)
-    local ahNote = label(main, 'Alliance and Horde Auction House mail instead of NgcFarm mail. Unrecognised mail stays.', 400, -189, 560, 12)
-    ahNote:SetTextColor(T.dim[1], T.dim[2], T.dim[3])
-    page.filterExpired = filterToggle(main, 'expired', 22, -214)
-    page.filterExpiredLabel = label(main, 'Expired auctions only', 72, -216, 320, 13)
-    local expNote = label(main, 'Only items back from auctions that expired unsold. Both on: expired, Alliance / Horde only.', 400, -217, 560, 12)
-    expNote:SetTextColor(T.dim[1], T.dim[2], T.dim[3])
-    page.filters = {page.filterAH, page.filterAHLabel, page.filterExpired, page.filterExpiredLabel}
+    page.gold = goldToggle(main, 22, -156)
+    page.goldLabel = label(main, 'Gold only', 72, -158, 320, 13)
+    local goldNote = label(main, 'Take All collects money only, from any mail; items stay in the mailbox. COD is never paid.', 400, -159, 560, 12)
+    goldNote:SetTextColor(T.dim[1], T.dim[2], T.dim[3])
+    page.goldSwitch = {page.gold, page.goldLabel}
     page.help = label(main, table.concat({
         'At a mailbox, the NgcFarm tab on the right of the mail window opens the Mailer frame:',
         '  • Items lists what in your bags (profession bags too) can be mailed, with NgcFarm values; the red x ignores an item;',
@@ -1357,8 +1198,8 @@ function Mailer.Build(page, api)
         '    it never sends: check the mail and press Send. It stops when the mail has another recipient, gold or COD;',
         '  • Take All (on the banker) takes items and gold from mail with the NgcFarm subject; COD mail is never touched;',
         '  • Ignored lists the items Fill Mail leaves in your bags; Restore brings one back.',
-        '  • With an Auction House filter on, Take All takes the matching AH mail instead (see the switches above).',
-        'Right-click the tab to open this page. Banker and ignored items are saved per character; the options for the account.'}, '\n'), 22, -250, 960, 12)
+        '    with Gold only it takes just the money, from any mail with money, and leaves the items in the mailbox;',
+        'Right-click the tab to open this page. Banker and ignored items are saved per character; the options for the account.'}, '\n'), 22, -200, 960, 12)
     page.help:SetTextColor(T.dim[1], T.dim[2], T.dim[3])
 
     -- Items: the bag list, also away from a mailbox.
@@ -1570,7 +1411,7 @@ function Mailer.Refresh()
     if Mailer.bankerError then line = line .. '     |cffff5555' .. Mailer.bankerError .. '|r' end
     page.status:SetText(line)
     page.refill:SetChecked(Mailer.RefillOn())
-    paintFilters(page.filters)
+    paintGold(page.goldSwitch)
     local ignored = Mailer.IgnoredList()
     page.tabIgnored:SetText('Ignored (' .. #ignored .. ')')
     local view = page.view
