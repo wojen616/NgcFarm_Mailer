@@ -52,11 +52,11 @@ Saved data: `NgcFarmDB.modules.mailer` → `chars["Name-Realm"] = {banker, ignor
 `frameOpen` (the frame reopens with the mailbox when you left it open), `sort`, `refill`, `goldOnly`,
 `history` (last 1000 mails to the banker: time, from, to, stacks, items, value, gold),
 `finance` (schema 1: `chars["Name-Realm"] = {since, realm, faction, seq, tx, days, goal}` with operations for
-90 days and daily totals for 400 days; `ahSenders` learned from auction invoices; `ui` panel options).
+90 days and daily totals for 400 days; `ahSenders` learned from auction invoices; `names` item name -> id learned from bags and mail; `ui` panel options).
 
 ## Finances (banker statistics)
 
-The **Finances** tab (in the mailbox frame, which widens for it, and on the module page) answers: how
+The **Finances** tab (in the mailbox frame, which grows for it and goes back to its compact size on the other tabs, and on the module page) answers: how
 much gold did I take from mail, how much of it came from Auction House sales, how does it change, what
 sells best, how often do auctions come back, and what can I roughly expect.
 

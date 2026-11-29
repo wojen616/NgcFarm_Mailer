@@ -168,6 +168,7 @@ local function migrate(f)
     if type(f.chars) ~= 'table' then f.chars = {} end
     if type(f.ahSenders) ~= 'table' then f.ahSenders = {} end
     if type(f.ui) ~= 'table' then f.ui = {} end
+    if type(f.names) ~= 'table' then f.names = {} end
     local schema = num(f.schema) or 0
     F.newer = schema > F.SCHEMA                          -- written by a newer Mailer: read it, add nothing
     if schema < 1 then
@@ -333,9 +334,66 @@ end
 
 -- Exact item name -> item id, only when the client knows an item with exactly that name.
 local resolved = {}
+-- Names the game has told us belong to an item id (bag slots, mail attachments, items sent to the
+-- banker): an invoice only names the item, and GetItemInfo(name) works only for items in the cache.
+local NAMES_MAX = 3000
+local wanted = {}                   -- item ids asked from the server, to learn their names
+function F.LearnName(name, id)
+    id = num(id)
+    if type(name) ~= 'string' or name == '' or not id or name:find('^item %d') then return end
+    local names = F.DB().names
+    if names[name] == id then resolved[name] = id; return end
+    local n = 0
+    if names[name] == nil then for _ in pairs(names) do n = n + 1 end end
+    if n < NAMES_MAX then names[name] = id end
+    if resolved[name] ~= id then
+        resolved[name] = id
+        F.version = F.version + 1                 -- a ranking row may now get its icon
+        F.SoonChanged()
+    end
+end
+local learnedHistory = false
+-- Once per session: the items Mailer sent to the banker and the ignored items (account-wide).
+function F.LearnKnownItems()
+    if learnedHistory then return end
+    learnedHistory = true
+    local m = Mailer.ModuleDB()
+    local ids = {}
+    for _, e in ipairs(type(m.history) == 'table' and m.history or {}) do
+        if type(e.items) == 'table' then for id in pairs(e.items) do ids[id] = true end end
+    end
+    for _, c in pairs(m.chars or {}) do
+        if type(c) == 'table' and type(c.ignored) == 'table' then for id in pairs(c.ignored) do ids[id] = true end end
+    end
+    for key in pairs(ids) do
+        local id = num(key)
+        local name = id and GetItemInfo and GetItemInfo(id)
+        if name then F.LearnName(name, id)
+        elseif id then
+            wanted[id] = true
+            if C_Item and C_Item.RequestLoadItemDataByID then pcall(C_Item.RequestLoadItemDataByID, id) end
+        end
+    end
+end
+function F.ItemInfoReceived(id)
+    id = num(id)
+    if not (id and wanted[id]) then return end
+    local name = GetItemInfo and GetItemInfo(id)
+    if name then wanted[id] = nil; F.LearnName(name, id) end
+end
+local soon = false
+function F.SoonChanged()
+    if soon then return end
+    if not (C_Timer and C_Timer.After) then if F.OnChange then F.OnChange() end; return end
+    soon = true
+    C_Timer.After(.5, function() soon = false; if F.OnChange then F.OnChange() end end)
+end
+
 function F.ResolveItem(name)
     if type(name) ~= 'string' or name == '' then return nil end
     if resolved[name] then return resolved[name] end
+    local known = num(F.DB().names[name])
+    if known then resolved[name] = known; return known end
     if not GetItemInfo then return nil end
     local ok, n, link = pcall(GetItemInfo, name)
     if ok and n == name and type(link) == 'string' then
@@ -360,6 +418,7 @@ local function readItems(i, count)
             if linkID then modern = num(r[3]) == linkID else modern = num(r[3]) ~= nil and num(r[5]) ~= nil end
             local n = modern and num(r[5]) or (not modern and num(r[4])) or nil
             items[#items + 1] = {a = a, name = name, id = linkID or (modern and num(r[3])) or nil, count = n and n > 0 and n or nil}
+            if linkID then F.LearnName(name, linkID) end
         end
     end
     return items
@@ -719,6 +778,7 @@ end
 
 function F.Report(opts)
     opts = opts or {}
+    F.LearnKnownItems()
     local chars = F.ScopeChars(opts.scope)
     local tNow = opts.now or now()
     local offset = F.Offset()
@@ -1052,12 +1112,13 @@ if type(hooksecurefunc) == 'function' then
 end
 local events = CreateFrame('Frame')
 for _, e in ipairs({'PLAYER_LOGIN', 'MAIL_SHOW', 'MAIL_CLOSED', 'MAIL_INBOX_UPDATE', 'MAIL_SUCCESS', 'PLAYER_MONEY',
-    'BAG_UPDATE_DELAYED'}) do
+    'BAG_UPDATE_DELAYED', 'GET_ITEM_INFO_RECEIVED'}) do
     pcall(events.RegisterEvent, events, e)
 end
-events:SetScript('OnEvent', function(_, event)
+events:SetScript('OnEvent', function(_, event, arg1)
+    if event == 'GET_ITEM_INFO_RECEIVED' then F.ItemInfoReceived(arg1); return end
     if event == 'PLAYER_LOGIN' then
-        F.Char(); F.PruneAll(); lastMoney = money()
+        F.Char(); F.PruneAll(); lastMoney = money(); F.LearnKnownItems()
     elseif event == 'MAIL_SHOW' then F.MailShow()
     elseif event == 'MAIL_CLOSED' then F.MailClosed()
     elseif event == 'MAIL_INBOX_UPDATE' then F.InboxUpdate()

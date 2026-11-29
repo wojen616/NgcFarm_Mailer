@@ -12,7 +12,7 @@ local _, ns = ...
 --  * Finances (Finance.lua, FinanceUI.lua): money taken from mail, AH sales, auctions back,
 --    forecast and goal; a tab in the frame (which widens for it) and on the module page
 -- Banker and ignored items are kept per character in NgcFarmDB.modules.mailer.chars["Name-Realm"].
-local Mailer = {VERSION = '0.8.0'}
+local Mailer = {VERSION = '0.8.1'}
 ns.Mailer = Mailer
 _G.NgcFarmMailer = Mailer
 
@@ -300,8 +300,10 @@ function Mailer.Scan()
         end
     end
     local values, total, unpriced = Mailer.HasValues(), 0, 0
+    local learn = Mailer.Finance and Mailer.Finance.LearnName
     for _, e in ipairs(order) do
         e.name = nameOf(e.id, e.link)
+        if learn and e.link then learn(e.name, e.id) end
         if values then
             local v = API.ItemValue(e.id, e.count)
             e.value = type(v) == 'number' and v or nil
@@ -993,11 +995,15 @@ Mailer.Kit = {try = try, skin = skin, label = label, button = button, place = pl
 ---------------------------------------------------------------------------------------------
 -- The Mailer frame next to the mailbox: the mail window's current size, NgcFarm look.
 ---------------------------------------------------------------------------------------------
+-- The compact size (Items, Ignored): the mail window's size, within sane bounds, so a mail window
+-- that reports an odd size can never make the compact frame big.
 local function mailSize()
     local MF = _G.MailFrame
     local w = tonumber(try(MF, 'GetWidth')) or 0
     local h = tonumber(try(MF, 'GetHeight')) or 0
-    return w >= 250 and w or 338, h >= 300 and h or 424
+    if w < 250 or w > 480 then w = 338 end
+    if h < 300 or h > 640 then h = 424 end
+    return w, h
 end
 
 function Mailer.MailboxFrame()
@@ -1061,22 +1067,36 @@ end
 
 -- Size and side: the mail window's size; to its right (past the tab) or, without room on the
 -- screen there, to its left. Clamped to the screen either way.
--- Finances needs room for its charts: the frame widens to 1000 x 660 (less on a small screen) while
--- that tab is open and goes back to the mail window's size on the other tabs.
-local FIN_W, FIN_H = 1000, 660
-function Mailer.FinanceSize()
+-- Geometry has one owner: Mailer.Layout. Finances needs room for its charts: the frame grows to
+-- 1000 x 790 (less on a small screen, measured in the frame's own units so UI scale and the mail
+-- window's scale count) while that tab is open. Any other tab, closing the frame or the mailbox goes
+-- back to the compact size and place beside the mailbox; nothing of it is saved.
+local FIN_W, FIN_H = 1000, 790
+local function screenSize(f)
     local uw = tonumber(UIParent and try(UIParent, 'GetWidth')) or 0
     local uh = tonumber(UIParent and try(UIParent, 'GetHeight')) or 0
     if uw <= 0 then uw = 1920 end
     if uh <= 0 then uh = 1080 end
-    return math.max(560, math.min(FIN_W, uw - 40)), math.max(420, math.min(FIN_H, uh - 60))
+    local us = tonumber(UIParent and try(UIParent, 'GetEffectiveScale')) or 1
+    local fs = tonumber(f and try(f, 'GetEffectiveScale')) or us
+    if us <= 0 or fs <= 0 then us, fs = 1, 1 end
+    return uw * us / fs, uh * us / fs
+end
+function Mailer.FinanceSize(f)
+    local sw, sh = screenSize(f or Mailer.frame)
+    local cw, ch = mailSize()
+    return math.floor(math.max(cw, math.min(FIN_W, sw - 40))), math.floor(math.max(ch, math.min(FIN_H, sh - 40)))
+end
+local function safe(fn, ...)
+    local ok, err = pcall(fn, ...)
+    if not ok then local h = geterrorhandler and geterrorhandler(); if h then h(err) end end
 end
 function Mailer.Layout()
     local f, MF = Mailer.frame, _G.MailFrame
     if not (f and MF) then return end
     local fin = f.view == 'finance'
     local w, h = mailSize()
-    if fin then w, h = Mailer.FinanceSize() end
+    if fin then w, h = Mailer.FinanceSize(f) end
     f:SetSize(w, h)
     local side = 'right'
     local scale = tonumber(try(MF, 'GetEffectiveScale')) or 1
@@ -1097,12 +1117,12 @@ function Mailer.Layout()
     try(f.goldInfo, 'SetWidth', w - 140)
     local FUI = Mailer.FinanceUI
     if fin and FUI then
-        if not f.fin then f.fin = FUI.Create(f, 'frame') end
-        place(f.fin, 'TOPLEFT', f, 'TOPLEFT', 12, -144)
-        FUI.SetSize(f.fin, w - 24, h - 144 - 30)
-        f.fin:Show()
         f.list:Hide(); f.total:Hide(); f.sort:Hide()
-        place(f.status, 'TOPLEFT', 12, -(h - 22)); try(f.status, 'SetWidth', w - 24)
+        place(f.status, 'TOPLEFT', 12, -(h - 24)); try(f.status, 'SetWidth', w - 24)
+        if not f.fin then f.fin = FUI.Create(f, 'frame') end      -- once; later only sized and shown
+        place(f.fin, 'TOPLEFT', f, 'TOPLEFT', 12, -144)
+        FUI.SetSize(f.fin, w - 24, h - 144 - 34)
+        safe(f.fin.Show, f.fin)                                   -- a Finances error never blocks the frame
     else
         if f.fin then f.fin:Hide() end
         f.list:Show(); f.total:Show()
@@ -1116,10 +1136,11 @@ end
 function Mailer.SetView(view)
     local f = Mailer.frame
     if not f then return end
-    local old = f.view
     f.view = (view == 'ignored' or view == 'finance') and view or 'items'
     f.list.offset = 0
-    if (old == 'finance') ~= (f.view == 'finance') then Mailer.Layout() end      -- widen / back to the mail size
+    if GameTooltip then try(GameTooltip, 'Hide') end
+    if f.fin and f.view ~= 'finance' and Mailer.FinanceUI then safe(Mailer.FinanceUI.Leave, f.fin) end
+    Mailer.Layout()                                  -- every switch: size and place from the view alone
     Mailer.RefreshFrame()
 end
 
@@ -1133,7 +1154,17 @@ function Mailer.ShowFrame()
     if Mailer.tab then try(Mailer.tab, 'SetChecked', true) end
     Mailer.RefreshFrame()
 end
+-- Leaving the frame (close button, closed mailbox): the next time it opens compact, on Items.
+local function leaveFinance()
+    local f = Mailer.frame
+    if f and f.view == 'finance' then
+        f.view = 'items'
+        if f.fin and Mailer.FinanceUI then safe(Mailer.FinanceUI.Leave, f.fin) end
+        Mailer.Layout()
+    end
+end
 function Mailer.HideFrame()
+    leaveFinance()
     if Mailer.frame then Mailer.frame:Hide() end
     select(2, db()).frameOpen = false
     if Mailer.tab then try(Mailer.tab, 'SetChecked', false) end
@@ -1159,7 +1190,7 @@ function Mailer.RefreshFrame()
         paintTab(f.tabItems, false); paintTab(f.tabIgnored, false)
         f.tabIgnored:SetText('Ignored (' .. #Mailer.IgnoredList() .. ')')
         f.status:SetText(Mailer.message or '')
-        if f.fin and Mailer.FinanceUI then Mailer.FinanceUI.Update(f.fin) end
+        if f.fin and Mailer.FinanceUI then safe(Mailer.FinanceUI.Update, f.fin) end
         return                                     -- no bag scan for a view without the bag list
     end
     local list, stacks, info
@@ -1601,6 +1632,7 @@ events:SetScript('OnEvent', function(_, event)
         Mailer.mailboxOpen = false
         Mailer.refillPending = false
         sending = nil
+        leaveFinance()
         if fill then Mailer.FinishFill('closed') end
         if take then Mailer.FinishTake('closed') end
         Mailer.Refresh()

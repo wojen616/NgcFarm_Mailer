@@ -666,32 +666,181 @@ check('UI: no data says how to start; the panel never shows made-up numbers', fu
     assert(not page.fin.tiles[1].shown and not page.fin.chartCard.shown)
 end)
 
-check('mailbox frame: Finances widens it, the mail tabs bring the mail size back; stays on screen', function()
+local function geometry(f)
+    local p = f.point or {}
+    return table.concat({f.w, f.h, tostring(p[1]), tostring(p[2] and (p[2] == MailFrame and 'MF' or p[2] == UIParent and 'UI' or '?')), tostring(p[3]), tostring(p[4]), tostring(p[5])}, ',')
+end
+local function setScreen(w, h) UIParent.w, UIParent.h, UIParent.right = w, h, w end
+
+check('mailbox frame: Items -> Finances -> Items and Ignored -> Finances -> Ignored give back the same size and place', function()
     reset()
     seed({[0] = {{'ah_sale', 1000}}})
     MailFrame = CreateFrame('Frame', 'MailFrame'); MailFrame.w, MailFrame.h = 338, 424; MailFrame.left, MailFrame.right = 20, 358
     event('MAIL_SHOW')
     M.ShowFrame()
     local f = M.frame
-    assert(f.w == 338 and f.h == 424)
+    local compact = geometry(f)
+    assert(f.w == 338 and f.h == 424 and f.point[1] == 'TOPLEFT' and f.point[3] == 'TOPRIGHT', compact)
     M.SetView('finance')
-    assert(f.w == 1000 and f.h == 660 and f.fin and f.fin.shown and not f.list.shown, 'wide for the charts')
-    assert(f.point[1] == 'TOPLEFT' and f.point[3] == 'TOPRIGHT', 'right of the mailbox when it fits')
+    assert(f.w == 1000 and f.h == 790 and f.fin.shown and not f.list.shown, 'big for the charts: ' .. geometry(f))
     M.SetView('items')
-    assert(f.w == 338 and f.h == 424 and not f.fin.shown and f.list.shown)
-    -- small screen, mailbox in the middle: no room on either side -> centred, never off screen
-    UIParent.w, UIParent.h, UIParent.right = 1024, 768, 1024
-    MailFrame.left, MailFrame.right = 300, 638
+    assert(geometry(f) == compact and not f.fin.shown and f.list.shown, 'Items: ' .. geometry(f))
+    M.SetView('ignored'); local ign = geometry(f)
+    assert(ign == compact)
+    M.SetView('finance'); M.SetView('ignored')
+    assert(geometry(f) == compact and f.view == 'ignored')
+    for _ = 1, 25 do M.SetView('finance'); M.SetView('items'); M.SetView('finance'); M.SetView('ignored') end
+    assert(geometry(f) == compact, 'many switches: still the same')
+    local panels = #FUI.panels
+    for _ = 1, 5 do M.SetView('finance') end
+    assert(#FUI.panels == panels, 'no new panel per click')
+    M.SetView('items')
+    closeMail()
+end)
+
+check('mailbox frame: closing it or the mailbox while on Finances opens compact on Items next time', function()
+    M.ShowFrame()
+    local f = M.frame
+    local compact = geometry(f)
     M.SetView('finance')
-    assert(f.w == 984 and f.h == 660 - (660 - 708 > 0 and 0 or 0) and f.side == 'center' and f.point[1] == 'CENTER')
-    assert(f.fin.narrow == false or f.fin.w < 820)
-    -- a narrow panel switches between charts and details
-    UIParent.w, UIParent.h, UIParent.right = 700, 600, 700
-    M.SetView('items'); M.SetView('finance')
+    M.HideFrame()
+    M.ShowFrame()
+    assert(f.view == 'items' and geometry(f) == compact, 'close button: ' .. geometry(f))
+    M.SetView('finance')
+    f.fin.goalBox.focus = true
+    closeMail()                                              -- the mailbox closes with Finances open
+    assert(f.view == 'items')
+    event('MAIL_SHOW'); M.ShowFrame()
+    assert(geometry(f) == compact and f.list.shown and not f.fin.shown)
+    -- /reload: nothing about the frame size is saved, so nothing wrong can come back
+    for k in pairs(saved.mailer) do assert(not tostring(k):find('[Ww]idth') and not tostring(k):find('[Hh]eight') and k ~= 'size', k) end
+    for k in pairs(saved.mailer.finance.ui) do assert(k ~= 'w' and k ~= 'h' and k ~= 'size' and k ~= 'expanded', k) end
+    closeMail()
+end)
+
+check('mailbox frame: screen size and UI scale; never off screen; an odd mail window size stays compact', function()
+    local f = M.frame
+    event('MAIL_SHOW'); M.ShowFrame()
+    -- small screen, mailbox in the middle: no room on either side -> centred
+    setScreen(1024, 768); MailFrame.left, MailFrame.right = 300, 638
+    M.SetView('finance')
+    assert(f.w == 984 and f.h == 728 and f.side == 'center' and f.point[1] == 'CENTER', geometry(f))
+    M.SetView('items')
+    assert(f.w == 338 and f.h == 424 and f.side ~= 'center')
+    -- a bigger UI scale on the frame (its own units are bigger): the size follows
+    setScreen(1920, 1080); MailFrame.left, MailFrame.right = 20, 358
+    f.scaleOverride = 1.5
+    local base = F.GetEffectiveScale
+    F.GetEffectiveScale = function(self) return self.scaleOverride or 1 end
+    M.SetView('finance')
+    assert(f.w == 1000 and f.h == 680, 'screen 1080 / 1.5 = 720 high in the frame\'s units: ' .. geometry(f))
+    M.SetView('items')
+    assert(f.w == 338 and f.h == 424)
+    F.GetEffectiveScale = base; f.scaleOverride = nil
+    -- a mail window reporting a silly size (another addon) never makes Items big
+    MailFrame.w, MailFrame.h = 1400, 900
+    M.Layout()
+    assert(f.w == 338 and f.h == 424, geometry(f))
+    MailFrame.w, MailFrame.h = 338, 424
+    -- a narrow screen: Finances switches between charts and details
+    setScreen(700, 600)
+    M.SetView('finance')
     assert(f.w == 660 and f.fin.narrow, 'narrow layout below 820')
     f.fin.narrowSwitch.scripts.OnClick(f.fin.narrowSwitch)
     assert(f.fin.narrowRight and f.fin.sumCard.shown and not f.fin.chartCard.shown)
-    UIParent.w, UIParent.h, UIParent.right = 1920, 1080, 1920
+    setScreen(1920, 1080)
+    M.SetView('items')
+    closeMail()
+end)
+
+check('mailbox frame: an error inside Finances never blocks the frame size', function()
+    local f = M.frame
+    event('MAIL_SHOW'); M.ShowFrame()
+    local errors = {}
+    geterrorhandler = function() return function(e) errors[#errors + 1] = e end end
+    local paint = FUI.Paint
+    FUI.Paint = function() error('boom') end
+    f.fin.paintedKey = nil
+    M.SetView('finance')
+    assert(f.w == 1000 and #errors >= 1, 'error reported, layout done')
+    M.SetView('items')
+    assert(f.w == 338 and f.h == 424)
+    FUI.Paint = paint; geterrorhandler = nil
+    closeMail()
+end)
+
+check('Finances fits the big frame: no card past the bottom; status line inside', function()
+    reset()
+    seed({[0] = {{'ah_sale', 1000, item = 2589, qty = 10}}, [1] = {{'ah_sale', 2000, item = 4306, qty = 3}}})
+    local f = M.frame
+    event('MAIL_SHOW'); M.ShowFrame()
+    for _, size in ipairs({{1920, 1080}, {1280, 800}, {1024, 768}, {1161, 768}}) do
+        setScreen(size[1], size[2])
+        M.SetView('items'); M.SetView('finance')
+        local P = f.fin
+        local bottom = P.h
+        local function inside(card)
+            if not card.shown then return true end
+            local y = -card.point[5]
+            return y + card.h <= bottom + .5
+        end
+        for _, card in ipairs({P.chartCard, P.rankCard, P.sumCard, P.fcCard, P.goalCard, P.recentCard}) do
+            assert(inside(card), ('card past the bottom at %dx%d: %s + %s > %s'):format(size[1], size[2], -card.point[5], card.h, bottom))
+        end
+        assert(P.recentCard.shown, 'recent fits at ' .. size[1] .. 'x' .. size[2])
+        assert(144 + P.h <= f.h - 24, 'status line below the panel')
+    end
+    setScreen(1920, 1080)
+    M.SetView('items')
+    closeMail()
+end)
+
+check('item icons: names from invoices get their item id from bags, mail and items sent to the banker', function()
+    reset()
+    -- an item the client has not cached: GetItemInfo(name) knows nothing, the id is known from history
+    names[2592] = 'Wool Cloth'
+    local cachedNames = {}
+    local realInfo = GetItemInfo
+    GetItemInfo = function(x)
+        if x == 'Wool Cloth' and not cachedNames[x] then return nil end
+        if x == 2592 and not cachedNames['Wool Cloth'] then return nil end
+        return realInfo(x)
+    end
+    byName['Wool Cloth'] = 2592
+    local requestedIds = {}
+    C_Item.RequestLoadItemDataByID = function(id) requestedIds[id] = true end
+    saved.mailer.history[#saved.mailer.history + 1] = {t = now - 3600, to = 'Bank', stacks = 1, items = {[2592] = 20}}
+    seed({[0] = {{'ah_sale', 1200, name = 'Wool Cloth', qty = 20}}})
+    local r = Fin.Report({period = 'today'})
+    assert(r.items[1].id == nil and FUI.IconOf(nil, 'Wool Cloth'):find('QuestionMark'), 'unknown at first')
+    -- a fresh session learns the sent items; the server answers later
+    unhook(); local ns3 = {}; loadAddon(ns3); Fin, M, FUI = ns3.Finance, ns3.Mailer, ns3.FinanceUI
+    Fin.Report({period = 'today'})
+    assert(requestedIds[2592], 'asked the server for the item sent to the banker')
+    cachedNames['Wool Cloth'] = true
+    Fin._events.scripts.OnEvent(Fin._events, 'GET_ITEM_INFO_RECEIVED', 2592, true)
+    r = Fin.Report({period = 'today'})
+    assert(r.items[1].id == 2592 and FUI.IconOf(r.items[1].id) == 100 + 2592, 'icon by id')
+    assert(Fin.DB().names['Wool Cloth'] == 2592, 'kept for the next session')
+    -- mail attachments teach names as well
+    names[2996] = 'Bolt of Linen Cloth'; byName['Bolt of Linen Cloth'] = 2996
+    openMail({{sender = AH, subject = 'Auction expired: Bolt of Linen Cloth', items = {{id = 2996, n = 5}}}})
+    assert(Fin.DB().names['Bolt of Linen Cloth'] == 2996)
+    closeMail()
+    GetItemInfo = realInfo
+end)
+
+check('no data: one short line, the rest in the About tooltip', function()
+    local c = Fin.Char()
+    c.tx, c.days = {}, {}
+    Fin.version = Fin.version + 1
+    event('MAIL_SHOW'); M.ShowFrame(); M.SetView('finance')
+    local P = M.frame.fin
+    assert(P.empty.shown and P.empty.text == 'Take mail to start collecting statistics.' and P.empty.w <= 360)
+    P.info.scripts.OnEnter(P.info)
+    local found = false
+    for _, l in ipairs(GameTooltip.lines or {}) do if tostring(type(l) == 'table' and l[1] or l):find('older mail is not imported', 1, true) then found = true end end
+    assert(found, 'the longer note is in About this data')
     M.SetView('items')
     closeMail()
 end)

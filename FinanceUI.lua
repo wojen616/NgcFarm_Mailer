@@ -539,6 +539,26 @@ function FUI.Create(parent, host)
     return P
 end
 
+-- Leaving Finances: no edit box keeps the focus, no Finances tooltip stays, back to the dashboard.
+function FUI.Leave(P)
+    for _, e in ipairs({P.fromBox, P.toBox, P.goalBox}) do if e then try(e, 'ClearFocus') end end
+    if GameTooltip then try(GameTooltip, 'Hide') end
+    P.mode, P.selected = 'dashboard', nil
+    P.paintedKey = nil
+end
+
+-- Item icon: by id (the id's icon is known even before the item is cached), else by an exact name the
+-- game has tied to an id, else a question mark.
+local QUESTION = 'Interface\\Icons\\INV_Misc_QuestionMark'
+local function iconOf(id, name)
+    id = id or F.ResolveItem(name)
+    if not id then return QUESTION end
+    local icon = K.itemIcon(id)
+    if not icon and GetItemInfoInstant then icon = select(5, GetItemInfoInstant(id)) end
+    return icon or QUESTION
+end
+FUI.IconOf = iconOf
+
 function FUI.Mark(P, cls)
     local sel = P.selected
     if not sel then return end
@@ -693,7 +713,7 @@ local function paintRank(P, r, s, w, h)
             local e = list[P.rankOffset + i]
             row.data = e
             if e then
-                try(row.icon, 'SetTexture', (e.id and K.itemIcon(e.id)) or 'Interface\\Icons\\INV_Misc_QuestionMark')
+                try(row.icon, 'SetTexture', iconOf(e.id, e.name))
                 row.name:SetText(e.name or (e.id and K.nameOf(e.id)) or '?')
                 if returns then
                     row.c1:SetText(tostring(e.expired)); row.c2:SetText(tostring(e.cancelled))
@@ -813,12 +833,13 @@ local function paintRight(P, r, s, x, y, w, h)
     end
     P.goalHit:SetSize(w, 40); place(P.goalHit, 'TOPLEFT', G, 'TOPLEFT', 0, -50)
     y = y - goalH - gap
-    -- recent
+    -- recent: what is left of the column, never past its bottom (no card at all below 34 px)
     local R = P.recentCard
-    local rh = math.max(60, h - (sumH + fcH + goalH + 3 * gap))
+    local rh = h - (sumH + fcH + goalH + 3 * gap)
+    if rh < 34 then R:Hide(); return end
     R:SetSize(w, rh); place(R, 'TOPLEFT', P, 'TOPLEFT', x, y); R:Show()
     place(P.fullHistory, 'TOPRIGHT', R, 'TOPRIGHT', -8, -5)
-    local n = math.max(0, floor((rh - 32) / 17))
+    local n = math.max(0, floor((rh - 34) / 17))
     local list = F.History(opts(), nil, n)
     for i = 1, math.max(n, #P.recentRows) do
         local row = P.recentRows[i]
@@ -993,8 +1014,8 @@ function FUI.Paint(P)
     if r.empty then
         for _, c in ipairs(P.tiles) do c:Hide() end
         hideBody(P)
-        P.empty:SetText('Take mail to start collecting statistics.\n\n|cff8f8f94Money you take from now on (Take All, Gold only or the game\'s mail window) is recorded once it reaches your bags. Older mail is not imported.|r')
-        try(P.empty, 'SetWidth', w - 40); place(P.empty, 'TOP', P, 'TOP', 0, -HEAD_H - 60); P.empty:Show()
+        P.empty:SetText('Take mail to start collecting statistics.')
+        try(P.empty, 'SetWidth', math.min(w - 20, 360)); place(P.empty, 'TOP', P, 'TOP', 0, -HEAD_H - 40); P.empty:Show()
         return
     end
     P.empty:Hide()
@@ -1147,6 +1168,7 @@ function FUI.CompletenessTooltip(owner, r)
     if not r then return end
     local L = {}
     L[#L + 1] = ('Data since: %s (%s time).'):format(r.since and F.TimeLabel(r.since, r.offset, true) or '—', r.timeKind == 'realm' and 'realm (server)' or 'local')
+    L[#L + 1] = 'Money you take from now on is recorded once it reaches your bags; older mail is not imported.'
     L[#L + 1] = 'Recorded: money taken with Mailer (Take All, Gold only), in the game\'s mail window and by addons that use the game\'s take functions, once it reached your bags.'
     L[#L + 1] = 'Not recorded: mail taken before that date, while the addon was off, or by characters without Mailer. Old mail is never imported.'
     L[#L + 1] = 'Auctions back count when their items are taken; with Gold only they stay in the mailbox.'

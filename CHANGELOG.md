@@ -1,5 +1,21 @@
 # NgcFarm Mailer changelog
 
+## 0.8.1 — Finances fixes (2026-11-29)
+- The Mailer frame always gets its compact size and place beside the mailbox back when you leave
+  Finances: on Items / Ignored, when you close the frame and when the mailbox closes (it then reopens
+  compact on Items). One function sets the frame's size and place from the open tab alone, on every
+  switch; nothing about the size is saved. An error inside the Finances panel can no longer stop it.
+  The compact size ignores a mail window that reports an odd size.
+- Finances is taller (1000 x 790, less on a small screen, measured in the frame's own units so the UI
+  scale counts), so the Recent card fits; it never reaches past the bottom (it shrinks, or hides
+  below its header). The status line sits inside the frame.
+- Item icons in Top sales / Auctions back: an auction invoice only names the item, and the game
+  resolves names only for cached items. Mailer now learns name -> item id from your bags, mail
+  attachments, items sent to the banker and ignored items (asking the server for their data and
+  refreshing when it arrives), keeps it in `finance.names`, and shows icons by item id.
+- No data: one short line ("Take mail to start collecting statistics."); the longer note moved to
+  "About this data".
+
 ## 0.8.0 — Finances (2026-11-29)
 - New tab **Finances** (mailbox frame and module page) for the banker: money taken from mail, Auction
   House sales, auctions that came back, a forecast and a revenue goal. The mailbox frame widens to
