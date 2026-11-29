@@ -105,11 +105,26 @@ function hooksecurefunc(name, fn) hooks[name] = fn end
 local inbox = {}
 freeSlots = 20
 function GetInboxNumItems() return #inbox end
+-- AH mail sets canReply = false (player mail can be answered), invoice = 'seller' / 'buyer' / ...
 function GetInboxHeaderInfo(i)
     local m = inbox[i]; local n = 0
+    if not m then return nil end
     for _ in pairs(m.items) do n = n + 1 end
-    return nil, nil, m.sender, m.subject, m.money or 0, m.cod or 0, 30, n
+    return nil, nil, m.sender, m.subject, m.money or 0, m.cod or 0, 30, n, false, m.returned or false, false,
+        m.canReply ~= false, m.gm or false
 end
+function GetInboxInvoiceInfo(i) return inbox[i] and inbox[i].invoice end
+-- The client's own strings (enUS here; a test switches them to another language).
+locale = 'enUS'
+function GetLocale() return locale end
+AUCTION_EXPIRED_MAIL_SUBJECT = 'Auction expired: %s'
+AUCTION_REMOVED_MAIL_SUBJECT = 'Auction cancelled: %s'
+AUCTION_SOLD_MAIL_SUBJECT = 'Auction successful: %s'
+AUCTION_WON_MAIL_SUBJECT = 'Auction won: %s'
+AUCTION_OUTBID_MAIL_SUBJECT = 'Outbid on %s'
+AUCTION_INVOICE_MAIL_SUBJECT = 'Sale Pending: %s'
+FACTION_ALLIANCE, FACTION_HORDE = 'Alliance', 'Horde'
+
 function GetInboxItem(i, a) local id = inbox[i] and inbox[i].items[a]; return id and names[id] or nil end
 local takeWorks = true
 local function dropEmpty(i) local m = inbox[i]; if (m.money or 0) == 0 and next(m.items) == nil then table.remove(inbox, i) end end
@@ -591,6 +606,260 @@ check('Take All stops on full bags, a closed mailbox, or no answer', function()
     M.RefreshFrame()
 end)
 
+-- Auction House filters for Take All -----------------------------------------------------------
+local ALLY, HORDE, GOBLIN = 'Alliance Auction House', 'Horde Auction House', 'Blackwater Auction House'
+local function ah(sender, kind, extra)
+    local subjects = {expired = 'Auction expired: %s', cancelled = 'Auction cancelled: %s', sold = 'Auction successful: %s',
+        won = 'Auction won: %s', outbid = 'Outbid on %s'}
+    local m = {sender = sender, subject = subjects[kind]:format('Linen Cloth'), canReply = false, items = {}}
+    if kind == 'expired' or kind == 'cancelled' then m.items[1] = 2589 end
+    if kind == 'sold' then m.money = 900; m.invoice = 'seller' end
+    if kind == 'won' then m.items[1] = 4306; m.invoice = 'buyer' end
+    if kind == 'outbid' then m.money = 250 end
+    for k, v in pairs(extra or {}) do m[k] = v end
+    return m
+end
+local function setFilter(a, e) M.SetTakeFilter('ah', a); M.SetTakeFilter('expired', e) end
+local function runTake()
+    local ok, msg, state = M.TakeAll()
+    for _ = 1, 60 do if not M.Taking() then break end; event('MAIL_INBOX_UPDATE') end
+    assert(not M.Taking(), 'take finished')
+    return ok, msg, state
+end
+local function mixedInbox()
+    return {
+        {sender = 'Alt', subject = 'NgcFarm 25.11.2026', items = {[1] = 765}},             -- 1 NgcFarm
+        ah(ALLY, 'expired'),                                                               -- 2
+        ah(HORDE, 'expired'),                                                              -- 3
+        ah(GOBLIN, 'expired'),                                                             -- 4 neutral AH
+        ah(ALLY, 'sold'),                                                                  -- 5
+        ah(HORDE, 'won'),                                                                  -- 6
+        ah(ALLY, 'cancelled'),                                                             -- 7
+        ah(HORDE, 'outbid'),                                                               -- 8
+        {sender = 'Guildie', subject = 'Hello', money = 500, items = {[1] = 2318}},        -- 9 player
+        {sender = 'Trickster', subject = 'Auction expired: Linen Cloth', items = {[1] = 2589}},   -- 10 player, AH subject
+        {sender = 'Auction House', subject = 'Auction expired: Linen Cloth', canReply = false, items = {[1] = 2589}}, -- 11 unknown sender
+        ah(ALLY, 'expired', {cod = 100}),                                                  -- 12 COD
+    }
+end
+local function left()
+    local t = {}
+    for _, m in ipairs(inbox) do t[#t + 1] = (m.sender or '?') .. '|' .. m.subject end
+    return t
+end
+local function has(list, sender, subject)
+    for _, l in ipairs(list) do if l == sender .. '|' .. subject then return true end end
+    return false
+end
+
+check('AH filters: both off by default; Take All behaves as before', function()
+    local f = M.TakeFilter()
+    assert(f.ah == false and f.expired == false and db.mailer.takeAH == nil and db.mailer.takeExpired == nil)
+    inbox = mixedInbox(); freeSlots = 40
+    assert(M.InboxCount() == 1, 'only the NgcFarm mail: ' .. M.InboxCount())
+    runTake()
+    assert(#inbox == 11 and inbox[1].sender == ALLY, 'only the NgcFarm mail was taken')
+    assert(M.message:find('from NgcFarm mail', 1, true), M.message)
+end)
+
+check('AH subjects: the client templates, anchored, escaped; %1$s; a missing string recognises nothing', function()
+    assert(M.SubjectKind('Auction expired: Linen Cloth') == 'expired')
+    assert(M.SubjectKind('Auction cancelled: Linen Cloth') == 'cancelled')
+    assert(M.SubjectKind('Auction successful: Linen Cloth') == 'sold' and M.SubjectKind('Auction won: X') == 'won')
+    assert(M.SubjectKind('Outbid on Linen Cloth') == 'outbid' and M.SubjectKind('Sale Pending: X') == 'pending')
+    assert(M.SubjectKind('Expired: Linen Cloth') == nil and M.SubjectKind('Re: Auction expired: Linen Cloth') == nil)
+    assert(M.SubjectKind('Auction expired') == nil and M.SubjectKind('') == nil and M.SubjectKind(nil) == nil)
+    local saved = AUCTION_EXPIRED_MAIL_SUBJECT
+    AUCTION_EXPIRED_MAIL_SUBJECT = 'Enchère (expirée) - %1$s.'
+    assert(M.SubjectKind('Enchère (expirée) - Linen Cloth.') == 'expired', 'magic characters and %1$s')
+    assert(M.SubjectKind('EnchèreX(expirée) - Linen Cloth.') == nil and M.SubjectKind('Enchère (expirée) - Linen Cloth!') == nil)
+    AUCTION_EXPIRED_MAIL_SUBJECT = nil
+    assert(M.SubjectKind('Auction expired: Linen Cloth') == nil, 'no client string: not recognised')
+    -- two templates that both fit: not guessed
+    AUCTION_EXPIRED_MAIL_SUBJECT = 'Auction %s'
+    assert(M.SubjectKind('Auction won: X') == nil, 'ambiguous')
+    AUCTION_EXPIRED_MAIL_SUBJECT = saved
+end)
+
+check('AH classification: kinds and sides; player, returned, GM, unknown and inconsistent mail not recognised', function()
+    inbox = mixedInbox()
+    local function kind(i) return table.concat({tostring((M.ClassifyMail(i))), tostring(select(2, M.ClassifyMail(i)))}, ':') end
+    assert(kind(2) == 'expired:alliance' and kind(3) == 'expired:horde' and kind(4) == 'expired:neutral', kind(4))
+    assert(kind(5) == 'sold:alliance' and kind(6) == 'won:horde' and kind(7) == 'cancelled:alliance' and kind(8) == 'outbid:horde')
+    assert(kind(1) == 'nil:not system mail' and kind(9) == 'nil:not system mail', kind(1))
+    assert(kind(10) == 'nil:not system mail', 'a player cannot make AH mail with the subject: ' .. kind(10))
+    assert(kind(11) == 'nil:unknown sender', '"Auction" in the sender is not enough')
+    inbox = {
+        ah(ALLY, 'expired', {money = 100}),                      -- gold in an expired auction
+        ah(ALLY, 'expired', {items = {}}),                       -- no item
+        ah(ALLY, 'expired', {invoice = 'seller'}),               -- invoice does not fit
+        ah(ALLY, 'sold', {invoice = 'buyer'}),
+        ah(ALLY, 'expired', {returned = true}),
+        ah(ALLY, 'expired', {gm = true}),
+        {sender = ALLY, subject = 'Your auction', canReply = false, items = {[1] = 2589}},   -- unknown subject
+        {sender = ALLY, subject = 'Something', canReply = false, money = 700, invoice = 'seller', items = {}},  -- invoice alone: sold
+        ah(ALLY, 'won', {money = 5}),
+    }
+    for i = 1, 7 do assert(M.ClassifyMail(i) == nil, 'mail ' .. i .. ' ' .. kind(i)) end
+    assert(kind(8) == 'sold:alliance' and M.ClassifyMail(9) == nil)
+end)
+
+check('AH filters: AH mail only = recognised Alliance / Horde mail; neutral, player, unknown, NgcFarm and COD stay', function()
+    inbox = mixedInbox(); freeSlots = 40
+    setFilter(true, false)
+    assert(M.InboxCount() == 6, 'expired x2, sold, won, cancelled, outbid: ' .. M.InboxCount())
+    runTake()
+    local l = left()
+    assert(#l == 6, table.concat(l, ', '))
+    assert(has(l, 'Alt', 'NgcFarm 25.11.2026') and has(l, GOBLIN, 'Auction expired: Linen Cloth') and has(l, 'Guildie', 'Hello'))
+    assert(has(l, 'Trickster', 'Auction expired: Linen Cloth') and has(l, 'Auction House', 'Auction expired: Linen Cloth'))
+    assert(inbox[6].cod == 100 and inbox[6].items[1] == 2589, 'COD mail untouched')
+    assert(M.message:find('Took 4 stacks and 1150c from Auction House mail.', 1, true), M.message)
+end)
+
+check('AH filters: expired auctions only = expired from any recognised AH; cancelled, sold, bought, player stay', function()
+    inbox = mixedInbox(); freeSlots = 40
+    setFilter(false, true)
+    assert(M.InboxCount() == 3, M.InboxCount())
+    runTake()
+    local l = left()
+    assert(#l == 9, table.concat(l, ', '))
+    assert(not has(l, HORDE, 'Auction expired: Linen Cloth') and not has(l, GOBLIN, 'Auction expired: Linen Cloth'))
+    assert(has(l, ALLY, 'Auction successful: Linen Cloth') and has(l, HORDE, 'Auction won: Linen Cloth'))
+    assert(has(l, ALLY, 'Auction cancelled: Linen Cloth') and has(l, HORDE, 'Outbid on Linen Cloth'))
+    assert(inbox[#inbox].cod == 100, 'the only Alliance "expired" left is the COD one')
+    assert(M.message:find('Took 3 stacks from expired auctions.', 1, true), M.message)
+end)
+
+check('AH filters: both = expired auctions from the Alliance / Horde AH only', function()
+    inbox = mixedInbox(); freeSlots = 40
+    setFilter(true, true)
+    assert(M.InboxCount() == 2, M.InboxCount())
+    runTake()
+    local l = left()
+    assert(#l == 10 and has(l, GOBLIN, 'Auction expired: Linen Cloth') and not has(l, HORDE, 'Auction expired: Linen Cloth'))
+    assert(M.message:find('Took 2 stacks from expired Alliance / Horde auctions.', 1, true), M.message)
+    setFilter(false, false)
+end)
+
+check('AH filters: no match -> "No mail matches the filters." in the frame; Take All does nothing', function()
+    inbox = {{sender = 'Guildie', subject = 'Hello', money = 500, items = {[1] = 2318}}, ah(ALLY, 'sold')}
+    setFilter(false, true)
+    M.message = nil
+    local f = M.frame
+    M.RefreshFrame()
+    assert(f.filterInfo.text == 'No mail matches the filters.', tostring(f.filterInfo.text))
+    assert(f.take.enabledFlag == false and f.take.text == 'Take All')
+    local ok, msg = M.TakeAll()
+    assert(ok and msg == 'No mail matches the filters.' and #inbox == 2)
+    setFilter(true, false)
+    assert(f.filterInfo.text == 'Take All: 1 mail (Auction House mail).' and f.take.text == 'Take All (1)', f.filterInfo.text)
+    setFilter(false, false)
+    assert(f.filterInfo.text == '', 'no filter: no line')
+end)
+
+check('AH filters: indexes move while taking (new mail on top, mail removed): each take re-checks its mail', function()
+    inbox = {ah(ALLY, 'expired'), {sender = 'Guildie', subject = 'Hello', items = {[1] = 2318}}, ah(HORDE, 'expired'),
+        ah(ALLY, 'cancelled'), ah(HORDE, 'expired', {items = {[1] = 2589, [2] = 4306}})}
+    freeSlots = 40
+    setFilter(false, true)
+    local base, n = TakeInboxItem, 0
+    TakeInboxItem = function(i, a)
+        local m = inbox[i]
+        assert(M.ClassifyMail(i) == 'expired', 'took from a mail that is not an expired auction: ' .. tostring(m.subject))
+        base(i, a); n = n + 1
+        if n == 1 then table.insert(inbox, 1, {sender = 'Newbie', subject = 'Auction expired: Silk Cloth', items = {[1] = 4306}}) end
+        if n == 2 then table.remove(inbox, 2) end              -- someone else's take: indexes shift down
+    end
+    runTake()
+    TakeInboxItem = base
+    local l = left()
+    assert(#l == 3 and has(l, 'Newbie', 'Auction expired: Silk Cloth') and has(l, ALLY, 'Auction cancelled: Linen Cloth'), table.concat(l, ', '))
+    assert(n >= 3, 'both attachments of the two-item mail: ' .. n)
+    setFilter(false, false)
+end)
+
+check('AH filters: full bags and a closed mailbox stop Take All; matching mail is counted', function()
+    inbox = {ah(ALLY, 'expired'), ah(HORDE, 'expired'), {sender = 'Guildie', subject = 'Hello', items = {[1] = 2318}}}
+    freeSlots = 1
+    setFilter(true, true)
+    runTake()
+    assert(M.message:find('Took 1 stack from expired', 1, true) and M.message:find('bags are full', 1, true)
+        and M.message:find('1 matching mail left', 1, true), M.message)
+    freeSlots = 20
+    local timers = {}
+    C_Timer = {After = function(_, fn) timers[#timers + 1] = fn end}
+    takeWorks = false
+    M.TakeAll()
+    assert(M.Taking())
+    event('MAIL_CLOSED')
+    assert(not M.Taking() and M.message:find('mailbox was closed', 1, true))
+    event('MAIL_SHOW')
+    takeWorks, C_Timer = true, nil
+    setFilter(false, false)
+end)
+
+check('AH filters: the switches are locked while Take All runs; frame and module page share them', function()
+    local f, page = M.frame, M.page
+    inbox = {ah(ALLY, 'expired')}
+    freeSlots = 20
+    local timers = {}
+    C_Timer = {After = function(_, fn) timers[#timers + 1] = fn end}
+    takeWorks = false
+    setFilter(true, false)
+    assert(f.filterAH.checked and page.filterAH.checked, 'page shows the frame setting')
+    M.TakeAll()
+    assert(M.Taking() and f.filterAH.enabledFlag == false and f.filterExpired.enabledFlag == false)
+    assert(page.filterExpired.enabledFlag == false, 'locked on the module page too')
+    f.filterExpired:SetChecked(true); f.filterExpired.scripts.OnClick(f.filterExpired)
+    assert(M.TakeFilter().expired == false and f.filterExpired.checked == false, 'click undone')
+    assert(M.SetTakeFilter('ah', false) == false and M.TakeFilter().ah == true)
+    event('MAIL_CLOSED'); event('MAIL_SHOW')
+    takeWorks, C_Timer = true, nil
+    M.RefreshAll()
+    assert(f.filterAH.enabledFlag == true and page.filterAH.enabledFlag == true, 'unlocked')
+    page.filterExpired:SetChecked(true); page.filterExpired.scripts.OnClick(page.filterExpired)
+    M.RefreshFrame()
+    assert(db.mailer.takeExpired == true and f.filterExpired.checked == true, 'set on the page, shown at the mailbox')
+    setFilter(false, false)
+    assert(db.mailer.takeAH == false and db.mailer.takeExpired == false)
+end)
+
+check('AH filters: another client language (subjects and senders from the client, senders learned from invoices)', function()
+    locale = 'deDE'
+    local saved = {AUCTION_EXPIRED_MAIL_SUBJECT, AUCTION_SOLD_MAIL_SUBJECT, FACTION_ALLIANCE, FACTION_HORDE}
+    AUCTION_EXPIRED_MAIL_SUBJECT, AUCTION_SOLD_MAIL_SUBJECT = 'Auktion abgelaufen: %s', 'Auktion erfolgreich: %s'
+    FACTION_ALLIANCE, FACTION_HORDE = 'Allianz', 'Horde'
+    local DE = 'Auktionshaus der Allianz'
+    inbox = {
+        {sender = DE, subject = 'Auktion abgelaufen: Leinenstoff', canReply = false, items = {[1] = 2589}},
+        {sender = DE, subject = 'Auction expired: Linen Cloth', canReply = false, items = {[1] = 2589}},   -- English subject
+    }
+    setFilter(true, true)
+    assert(M.InboxCount() == 0, 'unknown German sender: nothing taken yet')
+    -- a sale arrives: its invoice proves the sender is the Auction House
+    inbox[3] = {sender = DE, subject = 'Auktion erfolgreich: Leinenstoff', canReply = false, money = 800, invoice = 'seller', items = {}}
+    assert(M.InboxCount() == 1 and M.AuctionSender(DE) == 'alliance', 'learned; only the German subject fits')
+    assert(db.mailer.ahSenders[DE] == true)
+    -- a player cannot teach a sender: an invoice only comes with system mail
+    inbox[4] = {sender = 'Faker', subject = 'Auktion erfolgreich: X', money = 1, invoice = 'seller', items = {}}
+    M.InboxCount()
+    assert(db.mailer.ahSenders.Faker == nil)
+    -- a learned sender whose name does not show the faction: AH mail, side unknown
+    local RU = 'Аукционный дом Орды'
+    FACTION_HORDE = 'Орда'
+    inbox = {{sender = RU, subject = 'Auktion erfolgreich: X', canReply = false, money = 5, invoice = 'seller', items = {}},
+        {sender = RU, subject = 'Auktion abgelaufen: X', canReply = false, items = {[1] = 2589}}}
+    setFilter(false, true); assert(M.InboxCount() == 1, 'expired only: any recognised AH')
+    setFilter(true, true); assert(M.InboxCount() == 0, 'both: the side must be Alliance or Horde')
+    setFilter(true, false); assert(M.InboxCount() == 0)
+    setFilter(false, false)
+    db.mailer.ahSenders = nil
+    locale = 'enUS'
+    AUCTION_EXPIRED_MAIL_SUBJECT, AUCTION_SOLD_MAIL_SUBJECT, FACTION_ALLIANCE, FACTION_HORDE = saved[1], saved[2], saved[3], saved[4]
+    inbox = {}
+end)
+
 check('scroll: the mouse wheel moves through a long list', function()
     for i = 1, 40 do bags[3][i] = {id = 10000 + i, n = 1}; names[10000 + i] = ('Item %02d'):format(i); cached[10000 + i] = true end
     local f = M.frame
@@ -620,6 +889,23 @@ check('bag changes refresh only what is on screen', function()
     C_Timer = nil
     if frameShown then f:Show() end
     if not pageShown then page:Hide() end
+end)
+
+check('AH filters: saved in NgcFarmDB (account-wide) and back after /reload', function()
+    M.SetTakeFilter('ah', true); M.SetTakeFilter('expired', true)
+    -- /reload: SavedVariables keep NgcFarmDB (here: the same db table), the addon code runs again
+    local ns2 = {}
+    assert(loadfile('Mailer.lua'))('NgcFarm_Mailer', ns2)
+    local M2 = ns2.Mailer
+    local f = M2.TakeFilter()
+    assert(f.ah == true and f.expired == true, 'filters kept')
+    local page = CreateFrame('Frame')
+    registered.Build(page, NgcFarmAPI)
+    assert(page.filterAH.checked == true and page.filterExpired.checked == true, 'module page shows them after the reload')
+    player = 'Alt'
+    assert(M2.TakeFilter().ah == true, 'account-wide like the other options')
+    player = 'Farmer'
+    M2.SetTakeFilter('ah', false); M2.SetTakeFilter('expired', false)
 end)
 
 print(failed == 0 and 'all tests passed' or (failed .. ' failed'))

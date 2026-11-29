@@ -1,5 +1,23 @@
 # NgcFarm Mailer changelog
 
+## 0.6.0 — Take All: Auction House filters (2026-11-29)
+- Two switches next to Take All (mailbox frame and module page, same account-wide setting, both
+  off by default, so nothing changes until you turn one on):
+  - **AH mail only**: Take All takes recognised mail from the Alliance and Horde Auction House
+    (sold, bought, outbid, expired, cancelled) instead of NgcFarm mail;
+  - **Expired auctions only**: only the items of auctions that expired unsold, from a recognised
+    Auction House (cancelled auctions, purchases, sale gold and player mail stay);
+  - both: expired auctions from the Alliance or Horde Auction House only.
+- Recognition uses the client's own (localised) AH subject strings, system-mail flags (no Reply,
+  not returned, not GM), the sender (English AH names, or names learned from auction invoices on
+  other languages) and whether the contents fit (expired = items, no gold, no invoice). Mail that
+  is not recognised for sure stays in the inbox; nothing is deleted and COD is never paid.
+- The Take All count follows the filters; with no match the frame says "No mail matches the
+  filters." Every take checks its mail again (indexes move when mail is emptied or arrives);
+  full bags, a closed mailbox and no answer stop it as before. The switches are locked while
+  Take All runs.
+- Fill Mail, the item list and ignored items are unchanged. No change in NgcFarm needed.
+
 ## 0.5.3 — performance (2026-11-25)
 - Bag and item-data events (BAG_UPDATE comes with every loot while farming) refresh the Mailer
   only while its mailbox window or its NgcFarm page is on screen. Before, once the module page had
