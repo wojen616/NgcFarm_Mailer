@@ -100,7 +100,15 @@ local now = os.time({year = 2026, month = 11, day = 25, hour = 12})
 function time() return now end
 function date(fmt, t) return os.date(fmt, t or now) end
 local hooks = {}
-function hooksecurefunc(name, fn) hooks[name] = fn end
+local originals = {}                                         -- like the game: the hook runs after the original
+function hooksecurefunc(name, fn)
+    hooks[name] = fn
+    local orig = _G[name]
+    if type(orig) ~= 'function' then return end
+    originals[name] = originals[name] or orig
+    _G[name] = function(...) local r = {orig(...)}; fn(...); return (table.unpack or unpack)(r) end
+end
+local function unhook() for name, f in pairs(originals) do _G[name] = f end end
 -- Inbox: {sender, subject, money, cod, items = {[attachment] = itemID}}
 local inbox = {}
 freeSlots = 20
@@ -141,7 +149,10 @@ NgcFarmAPI.DB('mailer').banker = 'Oldbank'
 NgcFarmAPI.DB('mailer').ignored = {[1234] = {name = 'Old Ignored'}}
 
 local ns = {}
-assert(loadfile('Mailer.lua'))('NgcFarm_Mailer', ns)
+local function loadAddon(n)                                  -- the files of the TOC, in order
+    for _, file in ipairs({'Mailer.lua', 'Finance.lua', 'FinanceUI.lua'}) do assert(loadfile(file))('NgcFarm_Mailer', n) end
+end
+loadAddon(ns)
 local M = ns.Mailer
 local failed = 0
 local function check(name, fn)
@@ -769,7 +780,7 @@ check('Gold only: saved in NgcFarmDB (account-wide) and back after /reload; 0.6.
     db.mailer.takeAH, db.mailer.takeExpired, db.mailer.ahSenders = true, true, {X = true}   -- left by the 0.6.0 test build
     -- /reload: SavedVariables keep NgcFarmDB (here: the same db table), the addon code runs again
     local ns2 = {}
-    assert(loadfile('Mailer.lua'))('NgcFarm_Mailer', ns2)
+    unhook(); loadAddon(ns2)
     local M2 = ns2.Mailer
     assert(M2.GoldOnly() == true, 'kept')
     local page = CreateFrame('Frame')

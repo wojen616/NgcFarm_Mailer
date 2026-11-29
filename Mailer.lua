@@ -9,8 +9,10 @@ local _, ns = ...
 --  * after you send a Mailer mail, the next one is filled (option); Take All on the banker
 --    (NgcFarm mail; with Gold only just the money, from any mail, items stay in the mailbox)
 --  * values per item (NgcFarm prices), a history of what went to the banker
+--  * Finances (Finance.lua, FinanceUI.lua): money taken from mail, AH sales, auctions back,
+--    forecast and goal; a tab in the frame (which widens for it) and on the module page
 -- Banker and ignored items are kept per character in NgcFarmDB.modules.mailer.chars["Name-Realm"].
-local Mailer = {VERSION = '0.7.0'}
+local Mailer = {VERSION = '0.8.0'}
 ns.Mailer = Mailer
 _G.NgcFarmMailer = Mailer
 
@@ -109,6 +111,8 @@ local function db()
     return c, m
 end
 Mailer.DB = db
+Mailer.ModuleDB = moduleDB
+Mailer.Realm = realm
 
 function Mailer.HasValues() return API and type(API.ItemValue) == 'function' or false end
 function Mailer.SortMode() return moduleDB().sort == 'name' and 'name' or 'value' end
@@ -981,6 +985,11 @@ local function goldSummary()
     return ('%d mail%s, %s'):format(n, n == 1 and '' or 's', money(gold))
 end
 
+-- Shared look for the Finances panel (FinanceUI.lua).
+Mailer.Kit = {try = try, skin = skin, label = label, button = button, place = place, setEnabled = setEnabled,
+    theme = theme, gold = gold, money = money, shortMoney = shortMoney, paintTab = paintTab, ui = ui, after = after,
+    WHITE = WHITE, GOLD_HEX = GOLD_HEX, GREEN_HEX = GREEN_HEX, DIM_HEX = DIM_HEX, nameOf = nameOf, itemIcon = itemIcon}
+
 ---------------------------------------------------------------------------------------------
 -- The Mailer frame next to the mailbox: the mail window's current size, NgcFarm look.
 ---------------------------------------------------------------------------------------------
@@ -1039,6 +1048,7 @@ function Mailer.MailboxFrame()
     f.goldInfo = label(f, '', 128, -84, 200, 11); try(f.goldInfo, 'SetTextColor', T.dim[1], T.dim[2], T.dim[3])
     f.tabItems = button(f, 'Items', 12, -110, 96, function() Mailer.SetView('items') end)
     f.tabIgnored = button(f, 'Ignored', 112, -110, 120, function() Mailer.SetView('ignored') end)
+    f.tabFinance = button(f, 'Finances', 236, -110, 90, function() Mailer.SetView('finance') end)
     f.list = makeList(f, 10, -144, 300, 200)
     f.status = label(f, '', 12, -300, 200, 12); try(f.status, 'SetTextColor', T.dim[1], T.dim[2], T.dim[3])
     f.total = label(f, '', 12, -320, 200, 12)
@@ -1051,17 +1061,33 @@ end
 
 -- Size and side: the mail window's size; to its right (past the tab) or, without room on the
 -- screen there, to its left. Clamped to the screen either way.
+-- Finances needs room for its charts: the frame widens to 1000 x 660 (less on a small screen) while
+-- that tab is open and goes back to the mail window's size on the other tabs.
+local FIN_W, FIN_H = 1000, 660
+function Mailer.FinanceSize()
+    local uw = tonumber(UIParent and try(UIParent, 'GetWidth')) or 0
+    local uh = tonumber(UIParent and try(UIParent, 'GetHeight')) or 0
+    if uw <= 0 then uw = 1920 end
+    if uh <= 0 then uh = 1080 end
+    return math.max(560, math.min(FIN_W, uw - 40)), math.max(420, math.min(FIN_H, uh - 60))
+end
 function Mailer.Layout()
     local f, MF = Mailer.frame, _G.MailFrame
     if not (f and MF) then return end
+    local fin = f.view == 'finance'
     local w, h = mailSize()
+    if fin then w, h = Mailer.FinanceSize() end
     f:SetSize(w, h)
     local side = 'right'
     local scale = tonumber(try(MF, 'GetEffectiveScale')) or 1
     local right, left = tonumber(try(MF, 'GetRight')), tonumber(try(MF, 'GetLeft'))
     local screen = UIParent and (tonumber(try(UIParent, 'GetRight')) or 0) * (tonumber(try(UIParent, 'GetEffectiveScale')) or 1) or 0
-    if right and screen > 0 and (right + 36 + w) * scale > screen and left and (left - 4 - w) * scale >= 0 then side = 'left' end
-    if side == 'right' then place(f, 'TOPLEFT', MF, 'TOPRIGHT', 36, 0) else place(f, 'TOPRIGHT', MF, 'TOPLEFT', -4, 0) end
+    local noRight = right and screen > 0 and (right + 36 + w) * scale > screen
+    local noLeft = not left or (left - 4 - w) * scale < 0
+    if noRight and not noLeft then side = 'left' elseif fin and noRight and noLeft then side = 'center' end
+    if side == 'right' then place(f, 'TOPLEFT', MF, 'TOPRIGHT', 36, 0)
+    elseif side == 'left' then place(f, 'TOPRIGHT', MF, 'TOPLEFT', -4, 0)
+    else place(f, 'CENTER', UIParent, 'CENTER', 0, 0) end          -- no room beside the mailbox: on screen anyway
     f.side = side
     f.accent:SetSize(w - 2, 2)
     try(f.title, 'SetWidth', w - 90)
@@ -1069,17 +1095,31 @@ function Mailer.Layout()
     place(f.take, 'TOPLEFT', w - 224, -48)
     place(f.fill, 'TOPLEFT', w - 116, -48)
     try(f.goldInfo, 'SetWidth', w - 140)
-    f.list:Resize(w - 20, h - 144 - 66)
-    place(f.status, 'TOPLEFT', 12, -(h - 60)); try(f.status, 'SetWidth', w - 24)
-    place(f.total, 'TOPLEFT', 12, -(h - 24)); try(f.total, 'SetWidth', w - 120)
-    place(f.sort, 'TOPLEFT', w - 102, -(h - 24))
+    local FUI = Mailer.FinanceUI
+    if fin and FUI then
+        if not f.fin then f.fin = FUI.Create(f, 'frame') end
+        place(f.fin, 'TOPLEFT', f, 'TOPLEFT', 12, -144)
+        FUI.SetSize(f.fin, w - 24, h - 144 - 30)
+        f.fin:Show()
+        f.list:Hide(); f.total:Hide(); f.sort:Hide()
+        place(f.status, 'TOPLEFT', 12, -(h - 22)); try(f.status, 'SetWidth', w - 24)
+    else
+        if f.fin then f.fin:Hide() end
+        f.list:Show(); f.total:Show()
+        f.list:Resize(w - 20, h - 144 - 66)
+        place(f.status, 'TOPLEFT', 12, -(h - 60)); try(f.status, 'SetWidth', w - 24)
+        place(f.total, 'TOPLEFT', 12, -(h - 24)); try(f.total, 'SetWidth', w - 120)
+        place(f.sort, 'TOPLEFT', w - 102, -(h - 24))
+    end
 end
 
 function Mailer.SetView(view)
     local f = Mailer.frame
     if not f then return end
-    f.view = view == 'ignored' and 'ignored' or 'items'
+    local old = f.view
+    f.view = (view == 'ignored' or view == 'finance') and view or 'items'
     f.list.offset = 0
+    if (old == 'finance') ~= (f.view == 'finance') then Mailer.Layout() end      -- widen / back to the mail size
     Mailer.RefreshFrame()
 end
 
@@ -1114,6 +1154,14 @@ function Mailer.RefreshFrame()
     f.take:SetText(take and 'Taking…' or (inbox > 0 and ('Take All (%d)'):format(inbox) or 'Take All'))
     paintGold(f.goldSwitch)
     f.goldInfo:SetText(Mailer.mailboxOpen and goldSummary() or '')
+    paintTab(f.tabFinance, f.view == 'finance')
+    if f.view == 'finance' then
+        paintTab(f.tabItems, false); paintTab(f.tabIgnored, false)
+        f.tabIgnored:SetText('Ignored (' .. #Mailer.IgnoredList() .. ')')
+        f.status:SetText(Mailer.message or '')
+        if f.fin and Mailer.FinanceUI then Mailer.FinanceUI.Update(f.fin) end
+        return                                     -- no bag scan for a view without the bag list
+    end
     local list, stacks, info
     if (fill or take) and Mailer.lastScan then
         list, stacks, info = (table.unpack or unpack)(Mailer.lastScan)          -- busy: no bag rescan on every event
@@ -1141,7 +1189,7 @@ end
 -- Module page in the NgcFarm main window: Mailer (settings), Items, Ignored and History.
 -- Items works anywhere (no mailbox needed): the same list, values and red x as at the mailbox.
 ---------------------------------------------------------------------------------------------
-local PAGE_VIEWS = {main = true, items = true, ignored = true, history = true}
+local PAGE_VIEWS = {main = true, items = true, ignored = true, history = true, finance = true}
 local HISTORY_ROWS = 16
 local HISTORY_NOTE = 'Mail sent to your banker from all your characters; value = NgcFarm prices when sent, plus gold. Click a day for its mails; the red x deletes a day or a mail (click twice).'
 
@@ -1153,6 +1201,7 @@ function Mailer.Build(page, api)
     page.tabItems = button(page, 'Items', 138, -48, 110, function() Mailer.PageView('items') end)
     page.tabIgnored = button(page, 'Ignored', 254, -48, 130, function() Mailer.PageView('ignored') end)
     page.tabHistory = button(page, 'History', 390, -48, 110, function() Mailer.PageView('history') end)
+    page.tabFinance = button(page, 'Finances', 506, -48, 120, function() Mailer.PageView('finance') end)
 
     -- Mailer: banker and options.
     local main = CreateFrame('Frame', nil, page)
@@ -1197,8 +1246,9 @@ function Mailer.Build(page, api)
         '  • Fill Mail opens Send Mail, enters your banker and attaches stacks up to the attachment limit, most valuable first;',
         '    it never sends: check the mail and press Send. It stops when the mail has another recipient, gold or COD;',
         '  • Take All (on the banker) takes items and gold from mail with the NgcFarm subject; COD mail is never touched;',
-        '  • Ignored lists the items Fill Mail leaves in your bags; Restore brings one back.',
         '    with Gold only it takes just the money, from any mail with money, and leaves the items in the mailbox;',
+        '  • Ignored lists the items Fill Mail leaves in your bags; Restore brings one back;',
+        '  • Finances (for the banker): money taken from mail, Auction House sales, auctions back, a forecast and a goal.',
         'Right-click the tab to open this page. Banker and ignored items are saved per character; the options for the account.'}, '\n'), 22, -200, 960, 12)
     page.help:SetTextColor(T.dim[1], T.dim[2], T.dim[3])
 
@@ -1325,6 +1375,17 @@ function Mailer.Build(page, api)
     page.historyNote:SetTextColor(T.dim[1], T.dim[2], T.dim[3])
     hist:Hide()
 
+    -- Finances: the same panel as at the mailbox, at the page's size.
+    local fin = CreateFrame('Frame', nil, page)
+    fin:SetPoint('TOPLEFT', 22, -84); fin:SetSize(980, 566)
+    page.financeView = fin
+    if Mailer.FinanceUI then
+        page.fin = Mailer.FinanceUI.Create(fin, 'page')
+        page.fin:SetPoint('TOPLEFT', 0, 0)
+        Mailer.FinanceUI.SetSize(page.fin, 980, 566)
+    end
+    fin:Hide()
+
     page.view = 'main'
     Mailer.page = page
     -- Bag changes are not followed while the page is hidden: catch up when it shows
@@ -1417,7 +1478,9 @@ function Mailer.Refresh()
     local view = page.view
     paintTab(page.tabMain, view == 'main'); paintTab(page.tabItems, view == 'items')
     paintTab(page.tabIgnored, view == 'ignored'); paintTab(page.tabHistory, view == 'history')
-    local frames = {main = page.main, items = page.itemsView, ignored = page.ignoredView, history = page.historyView}
+    paintTab(page.tabFinance, view == 'finance')
+    local frames = {main = page.main, items = page.itemsView, ignored = page.ignoredView, history = page.historyView,
+        finance = page.financeView}
     for key, frame in pairs(frames) do if key == view then frame:Show() else frame:Hide() end end
     if try(page, 'IsVisible') == false then return end         -- NgcFarm window closed: skip the bag scan
     if view == 'items' then
@@ -1429,6 +1492,8 @@ function Mailer.Refresh()
         page.ignoredList:SetData(ignored, 'ignored', 'No ignored items.')
     elseif view == 'history' then
         paintHistory(page)
+    elseif view == 'finance' and page.fin then
+        Mailer.FinanceUI.Update(page.fin)
     end
 end
 

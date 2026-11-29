@@ -1,5 +1,42 @@
 # NgcFarm Mailer changelog
 
+## 0.8.0 — Finances (2026-11-29)
+- New tab **Finances** (mailbox frame and module page) for the banker: money taken from mail, Auction
+  House sales, auctions that came back, a forecast and a revenue goal. The mailbox frame widens to
+  1000 x 660 for it (less on a small screen, centred when there is no room beside the mailbox) and
+  goes back to the mail window's size on Items / Ignored. Below 820 px the panel shows charts or
+  details with a switch instead of squeezing two columns.
+- **Recording** (`Finance.lua`): every take through the game's functions (`TakeInboxMoney`,
+  `AutoLootMailItem`, `TakeInboxItem`; so Take All, Gold only, the game's mail window and other addons)
+  is read before the mail can change and recorded only when confirmed: the character's money went up
+  by its amount **and** one mail with exactly the same sender, subject, money and attachments left the
+  inbox (money alone only while the inbox cannot be read). Unconfirmed takes are dropped after 30 s.
+  A second click / retry on the same mail is dropped; identical real sales each count. Mail indexes
+  are never used as identities; reading the inbox records nothing; old mail is never imported.
+- **Kinds**: AH sale (auction invoice, or Auction House system mail with the client's own
+  "Auction successful" subject), transfer (mail from your own characters that used Mailer on this
+  account), other inflows (AH bid refund, COD payment, returned mail, system mail, other players),
+  unknown source, expired and cancelled auctions (counted when their items are taken). Unknown,
+  player and system mail can be marked as transfer or other income; the original kind stays and the
+  marking can be undone.
+- AH amounts are what the mail paid (sale price minus the AH cut plus the deposit back, settled by the
+  game); with an invoice the sale price, cut and deposit are kept too. Item and quantity only from the
+  invoice or an exact item-name subject; otherwise "not assigned to an item". Revenue, never "profit".
+- **Panel**: Today (by hour) / 7 days / 30 days (rolling, today included) / Range (by day, by week
+  above 62 days); this character or all characters of the realm and faction; five tiles (gold taken,
+  AH sales, units sold, AH per full day, vs the same span before cut at the same time of day); chart
+  (AH or all money stacked by source, bars or running total, compare with the previous period;
+  faint columns before data collection, a dimmed bar for today); top items (units, total, weighted
+  price per unit, share; sort by amount or units) and auctions back; summary, forecast (needs 7 full
+  days, average of up to 28 full days, AH only), goal (calendar week or month), recent operations and a
+  full history with filters (kind, item, period) and details with the data source.
+- Realm (server) time for days and hours (game clock against the server clock); local time only when
+  the client has no game clock. Data starts at the first login with 0.8.0 ("data since").
+- Saved in `NgcFarmDB.modules.mailer.finance` (schema 1; copper as integers): per character the
+  operations (90 days), daily totals (400 days) and the goal; panel options account-wide. Banker,
+  ignored items, Gold only, the send history and the other options are not touched.
+- Fill Mail, Take All, Gold only and ignored items are unchanged. No change in NgcFarm needed.
+
 ## 0.7.0 — Take All: Gold only (2026-11-29)
 - The two Auction House filters of 0.6.0 (never released) are gone, with their mail recognition
   and settings (`takeAH`, `takeExpired`, `ahSenders` are cleared; they do not turn Gold only on).
