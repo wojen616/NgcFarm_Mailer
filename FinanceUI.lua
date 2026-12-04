@@ -397,7 +397,7 @@ function FUI.Create(parent, host)
     hover(P.scope, function(self)
         local chars = F.ScopeChars('realm')
         local names = {}
-        for _, c in ipairs(chars) do names[#names + 1] = (c.key:gsub('%-.*$', '')) end
+        for _, c in ipairs(chars) do names[#names + 1] = Mailer.KeyLabel(c.key) end
         tip(self, 'Characters in the report', {
             'This character (default) or every character with Finances data on this realm and faction (one Auction House).',
             'On this realm: ' .. table.concat(names, ', '),
@@ -1176,7 +1176,7 @@ function FUI.CompletenessTooltip(owner, r)
     L[#L + 1] = 'Transfers: mail from your own characters that have used Mailer on this account.'
     if r.scope == 'realm' then
         local names = {}
-        for _, c in ipairs(r.chars) do names[#names + 1] = ('%s (since %s)'):format(c.key:gsub('%-.*$', ''), c.c.since and F.DayLabel(F.DayOf(c.c.since, r.offset), true) or '?') end
+        for _, c in ipairs(r.chars) do names[#names + 1] = ('%s (since %s)'):format(Mailer.KeyLabel(c.key), c.c.since and F.DayLabel(F.DayOf(c.c.since, r.offset), true) or '?') end
         L[#L + 1] = 'Characters: ' .. table.concat(names, ', ')
     end
     if (F.dropped or 0) > 0 then L[#L + 1] = {('%d take(s) this session were not confirmed and were not recorded.'):format(F.dropped), r = 1, g = .82, b = .4} end

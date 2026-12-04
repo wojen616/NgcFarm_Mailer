@@ -157,11 +157,9 @@ end
 ---------------------------------------------------------------------------------------------
 -- Saved data
 ---------------------------------------------------------------------------------------------
-local function charKey()
-    local name = UnitName and str(UnitName('player'))
-    if not name or name == '' or name == UNKNOWNOBJECT then return nil end
-    return name .. '-' .. Mailer.Realm()
-end
+-- Records are kept per character under a stable key (Mailer.CharKey): "First-Surname" on WoW
+-- Forever, "Name-Realm" on realm servers. Never per recipient profile.
+local function charKey() return Mailer.CharKey() end
 F.CharKey = charKey
 
 local function migrate(f)
@@ -197,6 +195,7 @@ function F.Char(key)
     if not key then return nil end
     local f = F.DB()
     local c = f.chars[key]
+    if type(c) ~= 'table' and key == charKey() then c = F.AdoptLegacy(f, key) end
     if type(c) ~= 'table' then
         c = {since = now(), seq = 0, tx = {}, days = {}}
         f.chars[key] = c
@@ -205,11 +204,44 @@ function F.Char(key)
     if type(c.tx) ~= 'table' then c.tx = {} end
     if type(c.days) ~= 'table' then c.days = {} end
     if key == charKey() then
+        local me = Mailer.Identity()
         c.realm = Mailer.Realm()
+        if me then c.id = Mailer.NameId(me.surname and (me.first .. me.surname) or me.first, me.realm); c.name = me.full end
         local faction = UnitFactionGroup and str(UnitFactionGroup('player'))
         if faction and faction ~= '' and faction ~= 'Neutral' then c.faction = faction end
     end
     return c, key
+end
+
+-- Before 0.9.0 the key was "Name-<realm>": on WoW Forever (no realms) "Ada-", the same for "Ada
+-- Stone" and "Ada Bank". Such an old record moves to the new key of only one character: the one
+-- that logs in first with that first name, unless a recipient profile names another character
+-- with that first name (old records are mostly the banker's: then only that one takes it).
+-- The others start their own record; old operations are never split or copied.
+function F.AdoptLegacy(f, key)
+    local me = Mailer.Identity()
+    if not (me and me.legacyKey ~= key) then return nil end
+    local old = f.chars[me.legacyKey]
+    if type(old) ~= 'table' or old.adoptedBy then return nil end
+    if me.surname then
+        local first = me.first:lower()
+        local mine = me.full:lower()
+        for _, p in ipairs(Mailer.Profiles()) do
+            local c = p.character and p.character:lower()
+            if c and c ~= mine and c:match('^(%S+)') == first and c:find(' ') then return nil end   -- for that one
+        end
+    end
+    f.chars[me.legacyKey] = nil
+    old.adoptedFrom = me.legacyKey
+    f.chars[key] = old
+    F.version = F.version + 1
+    return old
+end
+-- A character this account has a finance record for, by Mailer.NameId (faction, realm).
+function Mailer.KnownCharacter(id)
+    if not id then return nil end
+    for _, c in pairs(F.DB().chars) do if type(c) == 'table' and c.id == id then return c end end
+    return nil
 end
 
 -- Characters of the chosen scope: this one, or every character with data on this realm and
@@ -329,7 +361,10 @@ function F.IsOwnCharacter(sender)
     local function check(key) return key ~= me and Mailer.SameCharacter(sender, key) end
     for key in pairs(Mailer.ModuleDB().chars or {}) do if check(key) then return true end end
     for key in pairs(F.DB().chars) do if check(key) then return true end end
-    return false
+    local id = Mailer.NameId(sender, not sender:find('%-') and Mailer.Realm() or nil)
+    local known = Mailer.KnownCharacter(id)
+    local me = Mailer.Identity()
+    return known ~= nil and not (me and known.id == Mailer.NameId(me.full, me.realm))
 end
 
 -- Exact item name -> item id, only when the client knows an item with exactly that name.
@@ -365,6 +400,7 @@ function F.LearnKnownItems()
     for _, c in pairs(m.chars or {}) do
         if type(c) == 'table' and type(c.ignored) == 'table' then for id in pairs(c.ignored) do ids[id] = true end end
     end
+    for _, p in ipairs(Mailer.Profiles()) do for id in pairs(p.ignored) do ids[id] = true end end
     for key in pairs(ids) do
         local id = num(key)
         local name = id and GetItemInfo and GetItemInfo(id)
