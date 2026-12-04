@@ -176,6 +176,28 @@ check('registers as the NgcFarm module "mailer" with the Mailer icon', function(
     assert(M._events.events.MAIL_SHOW and M._events.events.MAIL_SEND_INFO_UPDATE and M._events.events.GET_ITEM_INFO_RECEIVED)
 end)
 
+check('NgcFarm 3.4 shortcut: opens the Mailer page away from a mailbox, its window at one; never fills or sends', function()
+    local sc = registered.shortcut
+    assert(sc and sc.label == 'Mailer' and sc.action == 'Open mailer' and type(sc.Open) == 'function')
+    local toc = assert(io.open('NgcFarm_Mailer.toc', 'rb')):read('*a')
+    assert(toc:find('## X-NgcFarm-Module: mailer', 1, true) and toc:find('## X-NgcFarm-Action: Open mailer', 1, true))
+    opened = nil
+    assert(not M.mailboxOpen and sc.Open() == true and opened == 'mailer', 'page')
+    assert(sc.Hint():find('Mailbox closed', 1, true))
+    local shown, sent = nil, 0
+    local show, fill, mf = M.ShowFrame, M.Fill, _G.MailFrame
+    M.ShowFrame = function() shown = true end
+    M.Fill = function() sent = sent + 1 end
+    _G.MailFrame = mf or {}
+    M.mailboxOpen = true; opened = nil
+    local ok, err = pcall(function()
+        assert(sc.Open() == true and shown and opened == nil and sent == 0, 'the window beside the mailbox')
+        assert(sc.Hint():find('beside the mailbox', 1, true))
+    end)
+    M.mailboxOpen = false; M.ShowFrame, M.Fill, _G.MailFrame = show, fill, mf
+    assert(ok, err)
+end)
+
 check('settings are account-wide; 0.2.0 data becomes the default profile', function()
     assert(M.Banker() == 'Oldbank' and M.ActiveProfile().ignored[1234])
     local m = db.mailer

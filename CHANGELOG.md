@@ -1,5 +1,11 @@
 # NgcFarm Mailer changelog
 
+## 1.1.0 — Session window shortcut (2026-12-04)
+- **Shortcut** for NgcFarm 3.4's session window ("Mailer — Open mailer"): at a mailbox it opens the
+  Mailer window beside it, elsewhere the Mailer page (recipients, items, history); it never fills or
+  sends mail. TOC fields `X-NgcFarm-Module: mailer`, `X-NgcFarm-Name`, `X-NgcFarm-Action`. Older NgcFarm
+  versions ignore both.
+
 ## 1.0.0 — Finances moved to NgcFinances (2026-12-04)
 - **Finances removed from Mailer**: the Finances tab (mailbox frame and module page), its recording
   (`Finance.lua`) and panel (`FinanceUI.lua`) are gone; Mailer records no money, so one gold change is

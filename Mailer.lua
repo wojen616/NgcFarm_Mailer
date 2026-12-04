@@ -13,7 +13,7 @@ local _, ns = ...
 --  * values per item (NgcFarm prices), a history of what went to the recipients
 --  * Finances moved to the NgcFinances module (1.0.0): Mailer records no money. The Finances button
 --    (frame and page) opens NgcFinances when it is installed; without it the button is hidden.
-local Mailer = {VERSION = '1.0.0'}
+local Mailer = {VERSION = '1.1.0'}
 ns.Mailer = Mailer
 _G.NgcFarmMailer = Mailer
 
@@ -2506,7 +2506,18 @@ end
 if API and API.RegisterModule then
     API.RegisterModule({id = 'mailer', name = 'Mailer', icon = ICON,
         description = 'Prepare mail with your farmed items for your banker and other characters.',
-        Build = Mailer.Build, OnShow = function() Mailer.Refresh() end})
+        Build = Mailer.Build, OnShow = function() Mailer.Refresh() end,
+        -- NgcFarm 3.4: the icon in the session window. Only opens: at a mailbox the Mailer window
+        -- beside it, elsewhere the Mailer page (recipients, items, history); never fills or sends.
+        shortcut = {label = 'Mailer', action = 'Open mailer',
+            Open = function()
+                if Mailer.mailboxOpen and _G.MailFrame then Mailer.ShowFrame(); return true end
+                return API.Open('mailer')
+            end,
+            Hint = function()
+                if Mailer.mailboxOpen then return 'Opens the Mailer window beside the mailbox.' end
+                return 'Mailbox closed: opens recipients and settings.'
+            end}})
 end
 
 -- Every send, whatever started it: the history keeps those addressed to the banker.
