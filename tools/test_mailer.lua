@@ -301,11 +301,11 @@ check('mailbox tab: once, toggles the frame; frame takes the mailbox size and si
     M.Layout()
 end)
 
-check('red x ignores (all stacks of it); Ignored tab with Restore; module page in sync', function()
+check('red - ignores (all stacks of it); Ignored tab with Restore; module page in sync', function()
     local f = M.frame
     local row; for _, r in ipairs(f.list.rows) do if r.data and r.data.id == 2589 then row = r end end
-    assert(row and row.action.text.text:find('x', 1, true))
-    row.action.scripts.OnClick(row.action)
+    assert(row and row.minus.shown and row.minus.active and not row.action.shown, 'Items: + / - instead of the x')
+    row.minus.scripts.OnClick(row.minus)
     assert(M.ActiveProfile().ignored[2589] and M.ActiveProfile().ignored[2589].name == 'Linen Cloth')
     assert(not visibleRows(f.list):find('2589'), 'both linen stacks gone')
     assert(f.tabIgnored.text == 'Ignored (1)' and M.page.tabIgnored.text == 'Ignored (1)')
@@ -556,7 +556,7 @@ check('history: totals and one row per day on the module page', function()
     page.tabMain.scripts.OnClick(page.tabMain)
 end)
 
-check('module page Items: the bag list away from the mailbox, with values and the red x', function()
+check('module page Items: the bag list away from the mailbox, with values and the red -', function()
     event('MAIL_CLOSED')
     local page = M.page
     page.tabItems.scripts.OnClick(page.tabItems)
@@ -566,7 +566,7 @@ check('module page Items: the bag list away from the mailbox, with values and th
     page.itemsSort.scripts.OnClick(page.itemsSort)
     assert(visibleRows(page.itemsList) == '2318,2589,4306,765', 'sorted by name')
     page.itemsSort.scripts.OnClick(page.itemsSort)
-    page.itemsList.rows[1].action.scripts.OnClick(page.itemsList.rows[1].action)
+    page.itemsList.rows[1].minus.scripts.OnClick(page.itemsList.rows[1].minus)
     assert(M.ActiveProfile().ignored[4306] and not visibleRows(page.itemsList):find('4306'), 'ignored from the page')
     M.Unignore(4306)
     page.tabMain.scripts.OnClick(page.tabMain)

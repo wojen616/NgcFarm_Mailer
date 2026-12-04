@@ -26,6 +26,12 @@ sidebar under **Modules**; values need NgcFarm with `NgcFarmAPI.ItemValue` (API 
 4. **Items** lists what in your bags can be mailed and is not ignored by the picked profile:
    backpack, bag slots (profession bags too), the reagent bag; never the bank. Left out: soulbound,
    quest and conjured items, slots already in the mail. Hover for the tooltip.
+   - **Skip for now**: a click on an item's name or row skips it (all its stacks) for the picked
+     profile: it stays on the list, grey and struck through, and Fill Mail leaves it out; click again
+     to include it. Each profile has its own skips; switching tabs or recipients, bag changes and Fill
+     Mail keep them. Closing the Mailer (the window at the mailbox, and the Mailer page if it is open)
+     drops them all. Never saved, never added to Selected / Ignored.
+   - Item count, stacks and Total count only what Fill Mail would really attach (skipped items not).
 5. **Fill Mail** prepares the mail for the picked profile: Send Mail tab, its recipient, stacks into
    the free attachment slots (most valuable first). It never sends: check the mail and press Send.
    - It keeps attachments already in the mail; it never touches gold or COD.
@@ -34,8 +40,10 @@ sidebar under **Modules**; values need NgcFarm with `NgcFarmAPI.ItemValue` (API 
    - It refuses with a short reason: no recipient, an invalid name, the recipient is the logged-in
      character ("This character"), another realm your realm is not connected to, or a character
      Mailer knows is of the other faction.
-   - While it runs the profile cannot be switched, and its recipient, ignored items and the profile
-     itself cannot be changed or deleted.
+   - While it runs the profile cannot be switched, and its recipient and the profile itself cannot be
+     changed or deleted. Its Selected / Ignored lists and the skips may change: the waiting stacks
+     follow them, and each stack is checked against the current recipient, rules, skips and slot right
+     before it is attached. Stacks already in the mail stay there. A send mode change stops it.
    - Subject `NgcFarm <dd.mm.yyyy>` unless you typed one. With stacks left, the next mail is filled
      right after you send (option, on by default), only for the same profile.
 6. **Take All** works on the logged-in character's mailbox, whatever profile is picked: items and
@@ -48,8 +56,10 @@ sidebar under **Modules**; values need NgcFarm with `NgcFarmAPI.ItemValue` (API 
    shift-click an item link or an item ID into the box). Both lists are kept when you switch; an empty
    Selected list sends nothing. Selected shows how many of each item are in your bags (0 = none now,
    red = cannot be mailed); its x removes the item (it does not go to Ignored).
-8. The small red **x** on Items ignores an item for the picked profile (or, in Selected mode, takes it
-   off Selected); **Ignored** (in the frame and on
+8. On Items, the green **+** ("Add to selected") puts an item on the picked profile's Selected list
+   and takes it off Ignored; the red **−** ("Add to ignored") the other way round. Saved, no
+   duplicates, the send mode is not changed and a skip stays; dimmed when the item is already on that
+   list. The item icon keeps its tooltip. **Ignored** (in the frame and on
    the settings page, same data) lists that profile's ignored items, also those not in your bags;
    **Restore** brings one back for that profile. Unrelated to NgcFarm's farm item exclusions.
 
@@ -109,6 +119,6 @@ release/                         ready-to-install packages (NgcFarm_Mailer-<vers
 ## Development
 
 - Module API: see NgcFarm's `Core/Modules.lua` (`NgcFarmAPI.RegisterModule`, `DB`, `Open`, `UI`).
-- Tests (mocked WoW API): `tools/test_mailer.lua`, `tools/test_profiles.lua`, `tools/test_send_mode.lua`, run from the repository root with any Lua 5.3+ (e.g. Python `lupa`)
+- Tests (mocked WoW API): `tools/test_mailer.lua`, `tools/test_profiles.lua`, `tools/test_send_mode.lua`, `tools/test_temp_skip.lua`, run from the repository root with any Lua 5.3+ (e.g. Python `lupa`)
 - Textures: `python tools/make_icon.py <NgcFarm>/curseforge/logo.png` (the NgcFarm logo with an envelope)
 - Release zip: `python tools/build_release.py` → `release/NgcFarm_Mailer-<version>.zip`

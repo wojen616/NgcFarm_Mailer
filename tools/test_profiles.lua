@@ -421,12 +421,12 @@ check('two profiles, same recipient, own ignored lists: Items, Ignored, sums fol
     assert(has(2589) and not has(4306), 'Items for the new pick: ' .. visibleRows(f.list))
     assert(f.tabIgnored.text == 'Ignored (3)' and f.total.text ~= total1, f.total.text)
     assert(plain(f.profile.full) == 'Banker (Chlebek) — Ngc Bank')
-    -- the red x ignores for the picked profile only
+    -- the red - ignores for the picked profile only
     local row; for _, r in ipairs(f.list.rows) do if r.data and r.data.id == 2589 then row = r end end
-    row.action.scripts.OnClick(row.action)
+    row.minus.scripts.OnClick(row.minus)
     assert(alch.ignored[2589] and bank.ignored[2589] and not bank.ignored[2318])
     for _, r in ipairs(f.list.rows) do if r.data and r.data.id == 2318 then row = r end end
-    row.action.scripts.OnClick(row.action)
+    row.minus.scripts.OnClick(row.minus)
     assert(alch.ignored[2318] and not bank.ignored[2318], 'Light Leather ignored for this recipient only')
     M.SelectProfile(bank.id)
     assert(has(2318), 'still on the list for the other profile')
@@ -500,7 +500,7 @@ check('Fill Mail: no recipient = short message, nothing attached; prepares only,
     clearMail()
 end)
 
-check('during Fill Mail: no profile switch, its recipient / ignored / the profile itself locked; closing stops it', function()
+check('during Fill Mail: no profile switch, its recipient / the profile itself locked (lists may change); closing stops it', function()
     clearMail()
     local bank, alch = M.DefaultProfile(), byName('Banker (Chlebek)')
     M.SelectProfile(bank.id)
@@ -515,7 +515,9 @@ check('during Fill Mail: no profile switch, its recipient / ignored / the profil
     assert(not (M.menu and M.menu:IsShown()), 'the list does not open')
     assert(select(2, M.DeleteProfile(bank.id)):find('Fill Mail is using this profile', 1, true))
     assert(not M.SetProfileCharacter(bank.id, 'Someone') and M.Address(bank) == 'Ngc Bank')
-    assert(not M.Ignore({id = 4306}, bank.id) and not bank.ignored[4306])
+    -- 1.2.0: its lists may change while it runs (the queue follows them); nothing else of the profile
+    assert(M.Ignore({id = 4306, name = 'Silk'}, bank.id) and bank.ignored[4306])
+    M.Unignore(4306, bank.id)
     assert(M.Ignore({id = 4306, name = 'Silk'}, alch.id), 'another profile can still be edited')
     event('MAIL_CLOSED')
     assert(not M.Filling() and M.message:find('mailbox was closed', 1, true))

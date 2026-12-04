@@ -1,5 +1,25 @@
 # NgcFarm Mailer changelog
 
+## 1.2.0 — Skip for now, + / − on Items (2026-12-05)
+- **Temporary skip**: on Items, a click on an item's name or row skips that item id (every stack)
+  for the current recipient profile. It stays listed, grey and struck through; a second click
+  includes it again. Tooltips: "Click to skip until this window is closed." / "Click to include
+  again." Each profile keeps its own skips; tab switches, bag refreshes, Fill Mail and switching
+  recipients keep them. Closing the Mailer (the window at the mailbox, and the Mailer page when it
+  is open) drops all of them. Never saved (no SavedVariables, not on Selected / Ignored).
+- **Green + / red −** at the right of each Items row replace the red x: "Add to selected" puts the
+  item id on Selected and takes it off Ignored, "Add to ignored" the other way round; saved for the
+  profile, no duplicates, the send mode is not changed, a skip stays. Already on that list: the
+  pictogram is dimmed and does nothing. The x on Selected and Restore on Ignored are unchanged.
+- Clicks are separate: row/name = skip only, + / − = list only, the icon keeps its tooltip and does
+  nothing on click.
+- Item count, stacks and Total count only what Fill Mail would attach (skipped items left out).
+- **Fill Mail**: skips are left out in both send modes. Its profile's lists may now change while it
+  runs (before: locked): the waiting queue is made again, and right before each attachment the
+  recipient, send mode, live lists, skips and slot are checked again. Stacks already in the mail
+  are never removed. A send mode change still stops it.
+- Reused list rows reset their look (no strike or grey carried over to another item).
+
 ## 1.1.0 — Session window shortcut (2026-12-04)
 - **Shortcut** for NgcFarm 3.4's session window ("Mailer — Open mailer"): at a mailbox it opens the
   Mailer window beside it, elsewhere the Mailer page (recipients, items, history); it never fills or
