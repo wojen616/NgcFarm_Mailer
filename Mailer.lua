@@ -4,8 +4,8 @@ local _, ns = ...
 --  * the NgcFarm tab pinned to the mailbox toggles the Mailer frame (same size as the mailbox)
 --  * recipient profiles (account-wide): name, recipient character, own ignored items; one default.
 --    The frame's "To:" picks the profile for this mailbox visit (the default when it opens)
---  * Items: the mailable items in your bags (profession / reagent bags too); the red x ignores one
---    for the picked profile only
+--  * Items: the mailable items in your bags (profession / reagent bags too) that the picked profile
+--    sends: send mode "All except ignored" (the red x ignores one) or "Selected items only"
 --  * Fill Mail: Send Mail tab, the profile's recipient, stacks attached one at a time; it never sends
 --  * Ignored: its own tab here and on the module page (same data); Restore brings an item back
 --  * after you send a Mailer mail, the next one is filled (option); Take All on this character's
@@ -13,7 +13,7 @@ local _, ns = ...
 --  * values per item (NgcFarm prices), a history of what went to the recipients
 --  * Finances (Finance.lua, FinanceUI.lua): money taken from mail per character, AH sales,
 --    auctions back, forecast and goal; a tab in the frame (which widens for it) and on the page
-local Mailer = {VERSION = '0.9.0'}
+local Mailer = {VERSION = '0.10.0'}
 ns.Mailer = Mailer
 _G.NgcFarmMailer = Mailer
 
@@ -82,13 +82,15 @@ local function after(seconds, fn) if C_Timer and C_Timer.After then C_Timer.Afte
 -- The configuration lives there once (0.9.0):
 --   recipients = {version, profiles = {[id] = profile}, order = {id...}, default = id, nextId,
 --                 migrated = {["Name-Realm"] = version}}   -- old per-character data already merged
---   profile    = {id, name, character, realm, ignored = {[itemID] = {name, link, icon}}, origin}
+--   profile    = {id, name, character, realm, mode, ignored = {[itemID] = {name, link, icon}},
+--                 selected = {[itemID] = {name, link, icon}}, origin}
+--   mode 'ignored' (All except ignored, the default) or 'selected' (Selected items only, 0.10.0).
 --   goldOnly, refill, sort, frameOpen, history, finance (finance keeps its records per character).
 -- What happens now (bags, mail, the profile picked at the open mailbox, Fill Mail / Take All) is
 -- never saved. Before 0.9.0 the banker and ignored items were kept per character in
 -- chars["Name-Realm"]; that data stays where it is and is merged once (MigrateRecipients).
 ---------------------------------------------------------------------------------------------
-local RECIPIENTS_VERSION = 1
+local RECIPIENTS_VERSION = 2                -- 2: send mode + Selected list (0.10.0)
 local MAX_PROFILES = 40
 local function realm()
     local r = GetNormalizedRealmName and GetNormalizedRealmName()
@@ -183,7 +185,8 @@ end
 local function newProfile(r, name, character, prealm, ignored, origin)
     local id = 'p' .. r.nextId
     r.nextId = r.nextId + 1
-    local p = {id = id, name = name, character = character, realm = prealm or '', ignored = ignored or {}, origin = origin}
+    local p = {id = id, name = name, character = character, realm = prealm or '', mode = 'ignored', ignored = ignored or {},
+        selected = {}, origin = origin}
     r.profiles[id] = p
     r.order[#r.order + 1] = id
     return p
@@ -206,6 +209,8 @@ local function normalize(r)
             if type(p.character) ~= 'string' or trim(p.character) == '' then p.character = nil else p.character = trim(p.character) end
             if type(p.realm) ~= 'string' then p.realm = '' end
             if type(p.ignored) ~= 'table' then p.ignored = {} end
+            if type(p.selected) ~= 'table' then p.selected = {} end
+            if p.mode ~= 'selected' then p.mode = 'ignored' end      -- profiles from before 0.10.0: unchanged
             local n = tonumber(key:match('^p(%d+)$'))
             if n and n > maxN then maxN = n end
         end
@@ -385,6 +390,7 @@ end
 function Mailer.Banker() return Mailer.Address(Mailer.ActiveProfile()) end
 
 local function busyWith(id) return Mailer._fill and Mailer._fill.profileId == id end
+local SELECT_HINT = 'Add items to choose what to send.'
 local BUSY = 'Fill Mail is using this profile. Try again when it is done.'
 
 function Mailer.SelectProfile(id)
@@ -592,12 +598,21 @@ local function nameOf(id, link)
     return n or ('item ' .. tostring(id))
 end
 
--- Mailable items, not ignored by the profile (default: the one picked at the mailbox), grouped by
--- item id (by value or name), and the real stacks Fill Mail may attach. Locked slots (in the mail,
--- being moved) are left out.
+-- Mailable items the profile sends (default: the one picked at the mailbox), grouped by item id
+-- (by value or name), and the real stacks Fill Mail may attach. Send mode "All except ignored":
+-- every mailable item not on Ignored; "Selected items only": only item ids on Selected (an empty
+-- Selected list sends nothing). Locked slots (in the mail, being moved) are left out.
 local function profileOf(id) return Mailer.Profile(id) or Mailer.ActiveProfile() end
+function Mailer.Mode(profileId) return profileOf(profileId).mode == 'selected' and 'selected' or 'ignored' end
+-- Does the profile's send rule let this item id go? (rules: a profile or a Fill Mail snapshot)
+local function allowed(rules, id)
+    if rules.mode == 'selected' then return rules.selected[id] ~= nil end
+    return rules.ignored[id] == nil
+end
+Mailer.Allowed = allowed
 function Mailer.Scan(profileId)
-    local ignored = profileOf(profileId).ignored
+    local p = profileOf(profileId)
+    local ignored, selected = p.ignored, p.selected
     local byId, order, stacks, attached, loading = {}, {}, {}, 0, 0
     for _, bag in ipairs(Mailer.Bags()) do
         for slot = 1, numSlots(bag) do
@@ -608,7 +623,7 @@ function Mailer.Scan(profileId)
                     loading = loading + 1
                 elseif ok and it.locked then
                     attached = attached + 1
-                elseif ok and not ignored[it.itemID] then
+                elseif ok and allowed(p, it.itemID) then
                     local e = byId[it.itemID]
                     if not e then
                         e = {id = it.itemID, link = it.link, icon = it.icon, quality = it.quality, count = 0, stacks = 0}
@@ -617,8 +632,9 @@ function Mailer.Scan(profileId)
                     e.count = e.count + (it.count or 1); e.stacks = e.stacks + 1
                     e.link = e.link or it.link; e.icon = e.icon or it.icon
                     stacks[#stacks + 1] = {bag = bag, slot = slot, id = it.itemID}
-                elseif ok and type(ignored[it.itemID]) == 'table' then
-                    local v = ignored[it.itemID]             -- keep the saved name / icon current
+                end
+                local v = ignored[it.itemID] or selected[it.itemID]
+                if type(v) == 'table' then                  -- keep the saved name / icon of a rule current
                     v.link = it.link or v.link; v.icon = it.icon or v.icon; v.name = nameOf(it.itemID, it.link)
                 end
             end
@@ -648,19 +664,58 @@ function Mailer.Scan(profileId)
         if a.bag ~= b.bag then return a.bag < b.bag end
         return a.slot < b.slot
     end)
-    return order, stacks, {locked = attached, loading = loading, value = values and total or nil, unpriced = unpriced}
+    return order, stacks, {locked = attached, loading = loading, value = values and total or nil, unpriced = unpriced,
+        mode = p.mode, noneSelected = p.mode == 'selected' and next(selected) == nil}
 end
 
-function Mailer.IgnoredList(profileId)
+-- How many of each item id are in the bags (all of it), and how many of those can be mailed.
+function Mailer.BagCounts()
     local out = {}
-    local ignored = profileOf(profileId).ignored
-    for id, v in pairs(ignored) do
-        if type(v) ~= 'table' then v = {}; ignored[id] = v end
+    for _, bag in ipairs(Mailer.Bags()) do
+        for slot = 1, numSlots(bag) do
+            local it = slotInfo(bag, slot)
+            if it and it.itemID then
+                local c = out[it.itemID] or {count = 0, mailable = 0}
+                out[it.itemID] = c
+                c.count = c.count + (it.count or 1)
+                if mailable(bag, slot, it) then c.mailable = c.mailable + (it.count or 1) end
+            end
+        end
+    end
+    return out
+end
+
+local function ruleList(rules, counts)
+    local out = {}
+    for id, v in pairs(rules) do
+        if type(v) ~= 'table' then v = {}; rules[id] = v end
         if not v.name or v.name:find('^item ') then v.name = nameOf(id, v.link) end
-        out[#out + 1] = {id = id, name = v.name, link = v.link, icon = v.icon or itemIcon(id)}
+        local e = {id = id, name = v.name, link = v.link, icon = v.icon or itemIcon(id)}
+        if counts then
+            local c = counts[id]
+            e.count = c and c.count or 0                     -- 0: not in the bags now, still on the list
+            e.blocked = c and c.count > 0 and c.mailable == 0 or false   -- in the bags, but cannot be mailed
+        end
+        out[#out + 1] = e
     end
     table.sort(out, function(a, b) return a.name < b.name end)
     return out
+end
+function Mailer.IgnoredList(profileId) return ruleList(profileOf(profileId).ignored) end
+function Mailer.SelectedList(profileId) return ruleList(profileOf(profileId).selected, Mailer.BagCounts()) end
+-- The rule list of the profile's send mode: Ignored or Selected.
+function Mailer.RuleList(profileId)
+    if Mailer.Mode(profileId) == 'selected' then return Mailer.SelectedList(profileId), 'selected' end
+    return Mailer.IgnoredList(profileId), 'ignored'
+end
+function Mailer.RuleTabText(profileId)
+    local list, mode = Mailer.RuleList(profileId)
+    return ('%s (%d)'):format(mode == 'selected' and 'Selected' or 'Ignored', #list), mode
+end
+
+-- Changing a profile's send rules (mode or a list) drops a refill planned under the old rules.
+local function rulesChanged(p)
+    if Mailer.refillProfile == p.id then Mailer.refillPending = false end
 end
 -- Ignored per profile, by item id (also when the item is not in the bags).
 function Mailer.Ignore(e, profileId)
@@ -668,6 +723,7 @@ function Mailer.Ignore(e, profileId)
     local p = profileOf(profileId)
     if busyWith(p.id) then return false, BUSY end
     p.ignored[e.id] = {name = e.name, link = e.link, icon = e.icon}
+    rulesChanged(p)
     Mailer.RefreshAll()
     return true
 end
@@ -675,6 +731,50 @@ function Mailer.Unignore(id, profileId)
     local p = profileOf(profileId)
     if busyWith(p.id) then return false, BUSY end
     p.ignored[id] = nil
+    rulesChanged(p)
+    Mailer.RefreshAll()
+    return true
+end
+
+-- An item for Selected: an item id, an item link ("item:2589:..."), or a table with an id.
+function Mailer.ItemId(x)
+    if type(x) == 'table' then x = x.id end
+    if type(x) == 'number' then return x > 0 and math.floor(x) or nil end
+    if type(x) ~= 'string' then return nil end
+    local id = tonumber(x:match('item:(%d+)')) or tonumber(trim(x):match('^#?(%d+)$'))
+    return id and id > 0 and id or nil
+end
+function Mailer.Select(item, profileId)
+    local id = Mailer.ItemId(item)
+    if not id then return false, 'Use an item link or an item ID.' end
+    local p = profileOf(profileId)
+    if busyWith(p.id) then return false, BUSY end
+    if p.selected[id] then return true end                 -- by item id, once
+    local link = type(item) == 'string' and item:find('|H') and item or (type(item) == 'table' and item.link) or nil
+    p.selected[id] = {name = type(item) == 'table' and item.name or nameOf(id, link), link = link,
+        icon = type(item) == 'table' and item.icon or itemIcon(id)}
+    rulesChanged(p)
+    Mailer.RefreshAll()
+    return true
+end
+-- Off the Selected list (it does not go to Ignored).
+function Mailer.Unselect(id, profileId)
+    local p = profileOf(profileId)
+    if busyWith(p.id) then return false, BUSY end
+    p.selected[id] = nil
+    rulesChanged(p)
+    Mailer.RefreshAll()
+    return true
+end
+-- Send mode of a profile. Both lists stay as they are; a Fill Mail running for this profile stops
+-- (its queue was made under the old rule) and a planned refill is dropped.
+function Mailer.SetMode(profileId, mode)
+    local p = profileOf(profileId)
+    mode = mode == 'selected' and 'selected' or 'ignored'
+    if p.mode == mode then return true end
+    p.mode = mode
+    rulesChanged(p)
+    if busyWith(p.id) and Mailer.FinishFill then Mailer.FinishFill('rules') end
     Mailer.RefreshAll()
     return true
 end
@@ -795,6 +895,7 @@ function Mailer.Fill()
     local p = Mailer.ActiveProfile()
     local ok, why = Mailer.CanMail(p)
     if not ok then return false, why end
+    if p.mode == 'selected' and next(p.selected) == nil then return false, SELECT_HINT end
     local recipient = Mailer.Address(p)
     if not Mailer.mailboxOpen then return false, 'Open a mailbox first.' end
     if cursorBusy() then return false, 'Put down the item on your cursor first.' end
@@ -815,10 +916,12 @@ function Mailer.Fill()
     local _, stacks = Mailer.Scan(p.id)
     if #stacks == 0 then return true, 'Nothing to attach.', 0 end
     Mailer.SetSubject()                  -- before attaching, so the game does not put an item name there
-    local ignored = {}
+    local ignored, selected = {}, {}
     for id in pairs(p.ignored) do ignored[id] = true end
+    for id in pairs(p.selected) do selected[id] = true end
     fillToken = fillToken + 1
-    setFill({queue = stacks, banker = recipient, recipient = recipient, profileId = p.id, ignored = ignored,
+    setFill({queue = stacks, banker = recipient, recipient = recipient, profileId = p.id, mode = p.mode,
+        ignored = ignored, selected = selected,
         token = fillToken, added = 0, failed = 0, total = math.min(free, #stacks), used = {}})
     if Mailer.CloseMenu then Mailer.CloseMenu() end
     Mailer.message = ('Attaching 0/%d…'):format(fill.total)
@@ -828,7 +931,8 @@ function Mailer.Fill()
 end
 
 local STOPPED = {closed = 'the mailbox was closed', cursor = 'an item is on your cursor',
-    recipient = 'the recipient was changed', profile = 'the recipient profile changed'}
+    recipient = 'the recipient was changed', profile = 'the recipient profile changed',
+    rules = 'the send mode changed'}
 function Mailer.FinishFill(reason)
     local s = fill
     if not s then return end
@@ -859,6 +963,7 @@ function Mailer.Step(token)
     if not Mailer.mailboxOpen then return Mailer.FinishFill('closed') end
     if cursorBusy() then return Mailer.FinishFill('cursor') end
     if Mailer.activeId ~= s.profileId or not Mailer.Profile(s.profileId) then return Mailer.FinishFill('profile') end
+    if Mailer.Profile(s.profileId).mode ~= s.mode then return Mailer.FinishFill('rules') end
     local to = trim(SendMailNameEditBox and SendMailNameEditBox:GetText())
     if to ~= '' and not Mailer.SameCharacter(to, s.recipient) then return Mailer.FinishFill('recipient') end
     local function nextStep() Mailer.Step(s.token) end
@@ -867,8 +972,8 @@ function Mailer.Step(token)
         if not slot or #s.queue == 0 then return Mailer.FinishFill() end
         local q = table.remove(s.queue, 1)
         local it = slotInfo(q.bag, q.slot)
-        -- The bags may have changed since the scan: only the same, free, still allowed item.
-        if it and it.itemID == q.id and not it.locked and not s.ignored[q.id] then
+        -- The bags may have changed since the scan: only the same, free, still allowed, mailable item.
+        if it and it.itemID == q.id and not it.locked and allowed(s, q.id) and mailable(q.bag, q.slot, it) then
             pickup(q.bag, q.slot)
             if cursorBusy() then
                 if ClickSendMailItemButton then ClickSendMailItemButton(slot) end
@@ -1159,16 +1264,20 @@ local function newRow(L, i)
         local e = r.data
         if not e then return end
         if GameTooltip then try(GameTooltip, 'Hide') end
+        -- Items: the x follows the send mode (ignore, or take off Selected); Ignored: Restore; Selected: x.
         local ok, msg
-        if L.mode == 'items' then ok, msg = Mailer.Ignore(e, L.profileId) else ok, msg = Mailer.Unignore(e.id, L.profileId) end
+        if L.mode == 'items' and Mailer.Mode(L.profileId) == 'selected' then ok, msg = Mailer.Unselect(e.id, L.profileId)
+        elseif L.mode == 'items' then ok, msg = Mailer.Ignore(e, L.profileId)
+        elseif L.mode == 'selected' then ok, msg = Mailer.Unselect(e.id, L.profileId)
+        else ok, msg = Mailer.Unignore(e.id, L.profileId) end
         if not ok and msg then Mailer.Notice(msg, L.host) end
     end)
     act:SetScript('OnEnter', function(self)
         if not GameTooltip then return end
         GameTooltip:SetOwner(self, 'ANCHOR_RIGHT')
-        GameTooltip:SetText(L.mode == 'items' and 'Ignore this item' or 'Restore')
-        GameTooltip:AddLine(L.mode == 'items' and 'Only for this recipient. Fill Mail leaves it in your bags.'
-            or 'Back on this recipient\'s list.', 1, 1, 1, true)
+        local title, line = Mailer.ActionTip(L.mode, Mailer.Mode(L.profileId))
+        GameTooltip:SetText(title)
+        GameTooltip:AddLine(line, 1, 1, 1, true)
         GameTooltip:Show()
     end)
     act:SetScript('OnLeave', function() if GameTooltip then GameTooltip:Hide() end end)
@@ -1178,6 +1287,7 @@ local function newRow(L, i)
         if not (e and GameTooltip) then return end
         GameTooltip:SetOwner(self, 'ANCHOR_RIGHT')
         GameTooltip:SetHyperlink(e.link or ('item:' .. e.id))
+        if L.mode == 'selected' and e.blocked then GameTooltip:AddLine('Cannot be mailed (bound or quest item).', 1, .35, .35, true) end
         if L.mode == 'items' and Mailer.HasValues() then
             GameTooltip:AddLine(('NgcFarm value (x%d): %s'):format(e.count or 1, e.value and money(e.value) or 'no price'), .85, .63, .42)
         end
@@ -1188,15 +1298,23 @@ local function newRow(L, i)
     return r
 end
 
+-- The x / Restore tooltip: what the action does in this list and send mode.
+function Mailer.ActionTip(listMode, sendMode)
+    if listMode == 'items' and sendMode == 'selected' then return 'Remove from Selected', 'Fill Mail stops sending it to this recipient.' end
+    if listMode == 'items' then return 'Ignore this item', 'Only for this recipient. Fill Mail leaves it in your bags.' end
+    if listMode == 'selected' then return 'Remove from Selected', 'It is not added to Ignored.' end
+    return 'Restore', 'Back on this recipient\'s list.'
+end
 local function layoutRow(r, w, mode)
     local items = mode == 'items'
-    local actW = items and 18 or 60
+    local cross = items or mode == 'selected'
+    local actW = cross and 18 or 60
     r:SetSize(w - 8, ROW)
     r.action:SetWidth(actW); try(r.action.text, 'SetWidth', actW)
-    r.action.text:SetText(items and '|cffff3b3bx|r' or ('|cff%sRestore|r'):format(GREEN_HEX))
+    r.action.text:SetText(cross and '|cffff3b3bx|r' or ('|cff%sRestore|r'):format(GREEN_HEX))
     local right = w - 8 - actW - 6
     local valueW = items and Mailer.HasValues() and 72 or 0
-    local countW = items and 44 or 0
+    local countW = cross and 44 or 0
     place(r.value, 'TOPLEFT', right - valueW, -5); try(r.value, 'SetWidth', math.max(1, valueW))
     place(r.count, 'TOPLEFT', right - valueW - countW, -5); try(r.count, 'SetWidth', math.max(1, countW))
     try(r.name, 'SetWidth', math.max(40, right - valueW - countW - 32))
@@ -1246,7 +1364,10 @@ local function makeList(parent, x, y, w, h)
             if e then
                 try(r.icon, 'SetTexture', e.icon or itemIcon(e.id) or 'Interface\\Icons\\INV_Misc_QuestionMark')
                 r.name:SetText(e.link and e.link:gsub('[%[%]]', '') or e.name)
-                r.count:SetText(items and ('x' .. (e.count or 1)) or '')
+                if items then r.count:SetText('x' .. (e.count or 1))
+                elseif self.mode == 'selected' then           -- in the bags now (0 = none); red: cannot be mailed
+                    r.count:SetText(e.blocked and ('|cffff5555x%d|r'):format(e.count or 0) or ('x' .. (e.count or 0)))
+                else r.count:SetText('') end
                 r.value:SetText(items and values and shortMoney(e.value) or '')
                 r:Show()
             else
@@ -1352,6 +1473,108 @@ Mailer.GoldSummary = goldSummary
 Mailer.Kit = {try = try, skin = skin, label = label, button = button, place = place, setEnabled = setEnabled,
     theme = theme, gold = gold, money = money, shortMoney = shortMoney, paintTab = paintTab, ui = ui, after = after,
     WHITE = WHITE, GOLD_HEX = GOLD_HEX, GREEN_HEX = GREEN_HEX, DIM_HEX = DIM_HEX, nameOf = nameOf, itemIcon = itemIcon}
+
+-- Send mode and "add to Selected": the same controls in the mailbox frame (for the profile picked at
+-- "To:") and on the settings page (for the profile selected there). Made once per place.
+local MODE_TIP = {ignored = 'Send everything that can be mailed, except Ignored.', selected = 'Send only the items on Selected.'}
+local ADD_HINT = 'Drop an item, or paste a link / ID'
+local ruleEdits = {}                           -- edit boxes that take shift-clicked item links
+local function ruleControls(parent, host, getProfile)
+    local U, T, g = ui(), theme(), gold()
+    local R = {host = host, getProfile = getProfile}
+    local function notice(ok, msg) if not ok and msg then Mailer.Notice(msg, host) end end
+    R.all = button(parent, 'All except ignored', 0, 0, 150, function() notice(Mailer.SetMode(R.getProfile(), 'ignored')) end)
+    R.sel = button(parent, 'Selected items only', 0, 0, 150, function() notice(Mailer.SetMode(R.getProfile(), 'selected')) end)
+    for mode, b in pairs({ignored = R.all, selected = R.sel}) do
+        b:SetScript('OnEnter', function(self)
+            if not GameTooltip then return end
+            GameTooltip:SetOwner(self, 'ANCHOR_RIGHT'); GameTooltip:SetText('Send mode')
+            GameTooltip:AddLine(MODE_TIP[mode], 1, 1, 1, true)
+            GameTooltip:AddLine('For ' .. Mailer.ProfileLabel(Mailer.Profile(R.getProfile())), .58, .58, .6, true)
+            GameTooltip:Show()
+        end)
+        b:SetScript('OnLeave', hideTip)
+    end
+    -- Drop target: an item dragged from the bags (or held on the cursor and clicked here).
+    local d = CreateFrame('Button', nil, parent, 'BackdropTemplate')
+    d:SetSize(24, 24)
+    skin(d, T.control, T.controlEdge)
+    d.text = label(d, '+', 0, -4, 24, 14); try(d.text, 'SetJustifyH', 'CENTER'); try(d.text, 'SetTextColor', g[1], g[2], g[3])
+    local function fromCursor()
+        local kind, id, link = nil, nil, nil
+        if GetCursorInfo then kind, id, link = GetCursorInfo() end
+        if kind ~= 'item' then return false end
+        local ok, msg = Mailer.Select(link or id, R.getProfile())
+        if ClearCursor then ClearCursor() end
+        notice(ok, msg)
+        return true
+    end
+    R.FromCursor = fromCursor
+    d:SetScript('OnReceiveDrag', fromCursor)
+    d:SetScript('OnClick', function() if not fromCursor() then try(R.edit, 'SetFocus') end end)
+    d:SetScript('OnEnter', function(self)
+        if not GameTooltip then return end
+        GameTooltip:SetOwner(self, 'ANCHOR_RIGHT'); GameTooltip:SetText('Add to Selected')
+        GameTooltip:AddLine('Drag an item from your bags here.', 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    d:SetScript('OnLeave', hideTip)
+    R.drop = d
+    local e
+    if U.edit then e = U.edit(parent, 0, 0, 200) else
+        e = CreateFrame('EditBox', nil, parent, 'InputBoxTemplate'); e:SetSize(200, 23); try(e, 'SetAutoFocus', false)
+    end
+    try(e, 'SetMaxLetters', 0)
+    R.hint = label(e, ADD_HINT, 8, -6, 190, 11); try(R.hint, 'SetTextColor', T.dim[1], T.dim[2], T.dim[3])
+    try(R.hint, 'SetWordWrap', false)
+    local function hint() if trim(e:GetText()) == '' and not try(e, 'HasFocus') then R.hint:Show() else R.hint:Hide() end end
+    e:SetScript('OnEnterPressed', function(self)
+        local text = self:GetText()
+        if trim(text) ~= '' then
+            local ok, msg = Mailer.Select(text, R.getProfile())
+            if ok then self:SetText('') end
+            notice(ok, msg)
+        end
+        try(self, 'ClearFocus'); hint()
+    end)
+    e:SetScript('OnEscapePressed', function(self) self:SetText(''); try(self, 'ClearFocus'); hint() end)
+    e:SetScript('OnEditFocusGained', function() R.hint:Hide() end)
+    e:SetScript('OnEditFocusLost', hint)
+    e:SetScript('OnTextChanged', hint)
+    e:SetScript('OnReceiveDrag', fromCursor)
+    try(e, 'SetScript', 'OnMouseUp', function() fromCursor() end)
+    R.edit = e
+    ruleEdits[#ruleEdits + 1] = e
+    -- The mode row at (x, y), the add row under it in Selected mode. Returns the height used.
+    function R:Place(x, y, w, add)
+        local half = math.floor((w - 6) / 2)
+        place(self.all, 'TOPLEFT', x, y); self.all:SetWidth(half)
+        place(self.sel, 'TOPLEFT', x + half + 6, y); self.sel:SetWidth(w - half - 6)
+        self.all:Show(); self.sel:Show()
+        if add then
+            place(self.drop, 'TOPLEFT', x, y - 30); self.drop:Show()
+            place(self.edit, 'TOPLEFT', x + 30, y - 30); self.edit:SetWidth(w - 30); self.edit:Show()
+            try(self.hint, 'SetWidth', w - 46); hint()
+            return 58
+        end
+        self.drop:Hide(); self.edit:Hide()
+        return 28
+    end
+    function R:Hide() self.all:Hide(); self.sel:Hide(); self.drop:Hide(); self.edit:Hide() end
+    function R:Paint(p)
+        paintTab(self.all, p.mode ~= 'selected'); paintTab(self.sel, p.mode == 'selected')
+    end
+    return R
+end
+Mailer.RuleControls = ruleControls
+-- Shift-click on an item while an "add" box has focus puts its link there (like the chat box).
+if type(hooksecurefunc) == 'function' and type(_G.ChatEdit_InsertLink) == 'function' then
+    pcall(hooksecurefunc, 'ChatEdit_InsertLink', function(link)
+        for _, e in ipairs(ruleEdits) do
+            if try(e, 'HasFocus') and type(link) == 'string' then try(e, 'Insert', link) end
+        end
+    end)
+end
 
 -- The recipient dropdown ("To:"): one button; the full "Profile — Character" is in its tooltip,
 -- the button cuts it to its width. The list opens above it (it sits at the bottom of the frame).
@@ -1483,6 +1706,7 @@ end
 
 local FILL_TIP = 'Prepare mail for the selected recipient.'
 local IGNORED_TIP = 'Items ignored for this recipient.'
+local SELECTED_TIP = 'Only these items go to this recipient.'
 function Mailer.MailboxFrame()
     if Mailer.frame then return Mailer.frame end
     local MF = _G.MailFrame
@@ -1509,6 +1733,8 @@ function Mailer.MailboxFrame()
     f.tabFinance = button(f, 'Finances', 236, TAB_Y, 90, function() Mailer.SetView('finance') end)
     f.list = makeList(f, 10, CONTENT_Y, 300, 200)
     f.list.host = 'frame'
+    f.rules = ruleControls(f, 'frame', function() return Mailer.ActiveProfile().id end)
+    f.rules:Hide()
     -- The bottom panel: its own frame, anchored to the bottom edge.
     local b = CreateFrame('Frame', nil, f)
     f.bottom = b
@@ -1629,8 +1855,9 @@ function Mailer.Layout()
     local contentH = h + CONTENT_Y - bh - 4                       -- the content ends above the bottom panel
     f.contentH = contentH
     local FUI = Mailer.FinanceUI
+    f.contentW = w
     if fin and FUI then
-        f.list:Hide()
+        f.list:Hide(); f.rules:Hide()
         if not f.fin then f.fin = FUI.Create(f, 'frame') end      -- once; later only sized and shown
         place(f.fin, 'TOPLEFT', f, 'TOPLEFT', 12, CONTENT_Y)
         FUI.SetSize(f.fin, w - 24, contentH)
@@ -1638,7 +1865,24 @@ function Mailer.Layout()
     else
         if f.fin then f.fin:Hide() end
         f.list:Show()
-        f.list:Resize(w - 20, contentH)
+        Mailer.PlaceList(f)
+    end
+end
+-- The list under the tabs; on the rule tab (Ignored / Selected) under the send mode row and, in
+-- Selected mode, the add row. Resized only when that changes.
+function Mailer.PlaceList(f)
+    if not (f and f.contentW) or f.view == 'finance' then return end
+    local top = 0
+    if f.view == 'ignored' then
+        local p = Mailer.ActiveProfile()
+        top = f.rules:Place(12, CONTENT_Y, f.contentW - 24, p.mode == 'selected') + 4
+    else
+        f.rules:Hide()
+    end
+    if f.listTop ~= top or f.listW ~= f.contentW or f.listH ~= f.contentH then
+        place(f.list, 'TOPLEFT', 10, CONTENT_Y - top)
+        f.list:Resize(f.contentW - 20, f.contentH - top)
+        f.listTop, f.listW, f.listH = top, f.contentW, f.contentH
     end
 end
 
@@ -1703,7 +1947,7 @@ function Mailer.RefreshFrame()
     if items then f.total:Show() else f.total:Hide(); f.sort:Hide() end
     if f.view == 'finance' then
         paintTab(f.tabItems, false); paintTab(f.tabIgnored, false)
-        f.tabIgnored:SetText('Ignored (' .. #Mailer.IgnoredList(p.id) .. ')')
+        f.tabIgnored:SetText((Mailer.RuleTabText(p.id)))
         f.status:SetText(Mailer.message or '')      -- no item summary over the finances
         if f.fin and Mailer.FinanceUI then safe(Mailer.FinanceUI.Update, f.fin) end
         return                                     -- no bag scan for a view without the bag list
@@ -1716,21 +1960,29 @@ function Mailer.RefreshFrame()
         list, stacks, info = Mailer.Scan(p.id)
         Mailer.lastScan = {list, stacks, info, id = p.id}
     end
-    local ignored = Mailer.IgnoredList(p.id)
-    f.tabIgnored:SetText('Ignored (' .. #ignored .. ')')
+    local rules, mode = Mailer.RuleList(p.id)
+    f.tabIgnored:SetText(('%s (%d)'):format(mode == 'selected' and 'Selected' or 'Ignored', #rules))
     paintTab(f.tabItems, items); paintTab(f.tabIgnored, f.view == 'ignored')
     f.list.profileId = nil                           -- the frame's lists follow the picked profile
+    Mailer.PlaceList(f)
     if items then
-        f.list:SetData(list, 'items', 'No mailable items in your bags.')
+        f.list:SetData(list, 'items', info.noneSelected and SELECT_HINT or 'No mailable items in your bags.')
         local summary = ('%s, %s to mail'):format(plural(#list, 'item'), plural(#stacks, 'stack'))
         if info.locked > 0 then summary = summary .. (', %d in the mail'):format(info.locked) end
         if info.loading > 0 then summary = summary .. ', loading item data…' end
+        if info.noneSelected then summary = SELECT_HINT end
         f.status:SetText(Mailer.message or summary)
         f.total:SetText(totalText(info))
         paintSort(f.sort)
     else
-        f.list:SetData(ignored, 'ignored', 'No ignored items. The red x on the Items tab adds one.')
-        f.status:SetText(Mailer.message or IGNORED_TIP)
+        f.rules:Paint(p)
+        if mode == 'selected' then
+            f.list:SetData(rules, 'selected', SELECT_HINT)
+            f.status:SetText(Mailer.message or SELECTED_TIP)
+        else
+            f.list:SetData(rules, 'ignored', 'No ignored items. The red x on the Items tab adds one.')
+            f.status:SetText(Mailer.message or IGNORED_TIP)
+        end
     end
 end
 
@@ -1838,8 +2090,10 @@ function Mailer.Build(page, api)
     end)
     page.profDelete:SetScript('OnLeave', function() if GameTooltip then GameTooltip:Hide() end end)
     page.status = label(main, '', 22, -170, 470, 12)
-    local il = label(main, 'Ignored items for this recipient', 516, -66, 440, 12); il:SetTextColor(g[1], g[2], g[3])
-    page.profIgnored = makeList(main, 512, -84, 448, ROW * 8)
+    -- Right column: the send mode of the selected profile and its rule list (Ignored or Selected).
+    page.rulesHead = label(main, 'Ignored items for this recipient', 516, -66, 440, 12); page.rulesHead:SetTextColor(g[1], g[2], g[3])
+    page.rules = ruleControls(main, 'page', function() return page.profileId end)
+    page.profIgnored = makeList(main, 512, -114, 448, ROW * 6)
     page.profIgnored.host = 'page'
     local opt = label(main, 'OPTIONS', 22, -282, 400, 12); opt:SetTextColor(g[1], g[2], g[3])
     if U.toggle then
@@ -2198,7 +2452,6 @@ function Mailer.Refresh(force)
     page.refill:SetChecked(Mailer.RefillOn())
     paintGold(page.goldSwitch)
     local ignored = Mailer.IgnoredList(p.id)
-    page.tabIgnored:SetText('Ignored (' .. #ignored .. ')')
     local view = page.view
     paintTab(page.tabMain, view == 'main'); paintTab(page.tabItems, view == 'items')
     paintTab(page.tabIgnored, view == 'ignored'); paintTab(page.tabHistory, view == 'history')
@@ -2207,20 +2460,37 @@ function Mailer.Refresh(force)
         finance = page.financeView}
     for key, frame in pairs(frames) do if key == view then frame:Show() else frame:Hide() end end
     page.profIgnored.profileId, page.itemsList.profileId, page.ignoredList.profileId = p.id, p.id, p.id
+    local rules, mode = Mailer.RuleList(p.id)
+    page.tabIgnored:SetText(('%s (%d)'):format(mode == 'selected' and 'Selected' or 'Ignored', #rules))
     if view == 'main' then
-        page.profIgnored:SetData(ignored, 'ignored', 'No ignored items for this recipient.')
+        page.rulesHead:SetText(mode == 'selected' and 'Selected items for this recipient' or 'Ignored items for this recipient')
+        local top = page.rules:Place(516, -84, 440, mode == 'selected') + 4
+        if page.rulesTop ~= top then                      -- the list sits under the rows above; resized only on change
+            place(page.profIgnored, 'TOPLEFT', 512, -84 - top)
+            page.profIgnored:Resize(448, 176 - top)
+            page.rulesTop = top
+        end
+        page.rules:Paint(p)
+        if mode == 'selected' then page.profIgnored:SetData(rules, 'selected', SELECT_HINT)
+        else page.profIgnored:SetData(rules, 'ignored', 'No ignored items for this recipient.') end
     end
     if try(page, 'IsVisible') == false then return end         -- NgcFarm window closed: skip the bag scan
     local label_ = Mailer.ProfileLabel(p)
     if view == 'items' then
         local items, _, info = Mailer.Scan(p.id)
-        page.itemsHint:SetText(('What Fill Mail would send to %s. Pick another profile under Mailer.'):format(label_))
-        page.itemsList:SetData(items, 'items', 'No mailable items in your bags.')
+        page.itemsHint:SetText(('What Fill Mail would send to %s (%s). Pick another profile under Mailer.'):format(label_,
+            mode == 'selected' and 'Selected items only' or 'All except ignored'))
+        page.itemsList:SetData(items, 'items', info.noneSelected and SELECT_HINT or 'No mailable items in your bags.')
         page.itemsTotal:SetText(totalText(info))
         paintSort(page.itemsSort)
     elseif view == 'ignored' then
-        page.ignoredHint:SetText(IGNORED_TIP .. ' ' .. label_)
-        page.ignoredList:SetData(ignored, 'ignored', 'No ignored items.')
+        if mode == 'selected' then
+            page.ignoredHint:SetText(SELECTED_TIP .. ' ' .. label_ .. '. Add items under Mailer or at the mailbox.')
+            page.ignoredList:SetData(rules, 'selected', SELECT_HINT)
+        else
+            page.ignoredHint:SetText(IGNORED_TIP .. ' ' .. label_)
+            page.ignoredList:SetData(ignored, 'ignored', 'No ignored items.')
+        end
     elseif view == 'history' then
         paintHistory(page)
     elseif view == 'finance' and page.fin then

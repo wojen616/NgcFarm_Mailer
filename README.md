@@ -42,7 +42,14 @@ sidebar under **Modules**; values need NgcFarm with `NgcFarmAPI.ItemValue` (API 
    gold from mail with the `NgcFarm` subject; COD mail is never touched. With **Gold only** (one
    setting for the account) it takes only the money, from every mail that has money; items stay in
    the mailbox, COD is never paid. Take All and Fill Mail never run at the same time.
-7. The small red **x** ignores an item for the picked profile only; **Ignored** (in the frame and on
+7. **Send mode** (per profile, the buttons on top of the Ignored / Selected tab and under Recipients):
+   *All except ignored* sends every mailable item except the Ignored ones; *Selected items only* sends
+   only the items on the profile's Selected list (drag an item from the bags onto **+**, or type /
+   shift-click an item link or an item ID into the box). Both lists are kept when you switch; an empty
+   Selected list sends nothing. Selected shows how many of each item are in your bags (0 = none now,
+   red = cannot be mailed); its x removes the item (it does not go to Ignored).
+8. The small red **x** on Items ignores an item for the picked profile (or, in Selected mode, takes it
+   off Selected); **Ignored** (in the frame and on
    the settings page, same data) lists that profile's ignored items, also those not in your bags;
    **Restore** brings one back for that profile. Unrelated to NgcFarm's farm item exclusions.
 
@@ -53,7 +60,7 @@ a click on a day lists its mails; the red x deletes a day or a mail, both ask tw
 `/ngcmailer` prints who Mailer thinks is logged in and the character key it uses.
 
 Saved data (`NgcFarmDB.modules.mailer`, account-wide):
-`recipients = {version, profiles = {[id] = {id, name, character, realm, ignored = {[itemID] = {name, link, icon}}, origin}},
+`recipients = {version, profiles = {[id] = {id, name, character, realm, mode ('ignored' | 'selected'), ignored = {[itemID] = {name, link, icon}}, selected = {…}, origin}},
 order, default, nextId, migrated}`, `frameOpen`, `sort`, `refill`, `goldOnly`,
 `history` (last 1000 mails to a recipient: time, from, to, profile, stacks, items, value, gold),
 `finance` (schema 1, per character: `chars["First-Surname" or "Name-Realm"] = {since, realm, faction, seq, tx, days, goal}`;
@@ -134,6 +141,6 @@ release/                         ready-to-install packages (NgcFarm_Mailer-<vers
 ## Development
 
 - Module API: see NgcFarm's `Core/Modules.lua` (`NgcFarmAPI.RegisterModule`, `DB`, `Open`, `UI`).
-- Tests (mocked WoW API): `tools/test_mailer.lua`, `tools/test_profiles.lua`, `tools/test_finance.lua`, run from the repository root with any Lua 5.3+ (e.g. Python `lupa`)
+- Tests (mocked WoW API): `tools/test_mailer.lua`, `tools/test_profiles.lua`, `tools/test_send_mode.lua`, `tools/test_finance.lua`, run from the repository root with any Lua 5.3+ (e.g. Python `lupa`)
 - Textures: `python tools/make_icon.py <NgcFarm>/curseforge/logo.png` (the NgcFarm logo with an envelope)
 - Release zip: `python tools/build_release.py` → `release/NgcFarm_Mailer-<version>.zip`

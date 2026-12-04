@@ -194,7 +194,7 @@ MailFrame = CreateFrame('Frame', 'MailFrame'); MailFrame:SetSize(338, 424); Mail
 -- Migration ----------------------------------------------------------------------------------
 check('migration: every old character merged once into account profiles; the logged-in one first', function()
     local r = M.Recipients()
-    assert(r.version == 1 and names_() == 'Banker,Banker (Chlebek)', names_())
+    assert(r.version == 2 and names_() == 'Banker,Banker (Chlebek)', names_())
     local a, b = byName('Banker'), byName('Banker (Chlebek)')
     assert(a.character == 'Ngc Bank' and b.character == 'Ngc Bank', 'same recipient in both')
     assert(count(a.ignored) == #NGC_IGNORED and count(b.ignored) == #CHLEBEK_IGNORED, 'ignored lists kept apart, never added together')

@@ -1,5 +1,25 @@
 # NgcFarm Mailer changelog
 
+## 0.10.0 — Send mode: selected items only (2026-12-04)
+- **Send mode** per recipient profile: *All except ignored* (as before: every mailable item except
+  Ignored) or *Selected items only* (only the item ids on the profile's Selected list). Profiles from
+  0.9.0 keep *All except ignored*. Settings stay account-wide.
+- Each profile has two independent lists, **Ignored** and **Selected**, by item id without duplicates.
+  Switching the mode changes neither list; only the list of the mode works.
+- The rule tab follows the mode: **Ignored (N)** or **Selected (N)**, with the two mode buttons on
+  top (mailbox frame: for the profile at "To:"; settings → Recipients: for the profile selected
+  there). In Selected mode: add an item by dragging it from the bags onto **+** (or onto the box), or by
+  an item link (shift-click into the box) or an item ID. The list shows icon, name and how many are in
+  the bags now (0 when none: it stays on the list and goes again once you have it; red: in the bags
+  but cannot be mailed). The x removes it from Selected; it does not go to Ignored.
+- Items stays the preview of what Fill Mail sends. Its x ignores the item (All except ignored) or takes
+  it off Selected (Selected items only); the tooltip says which. An empty Selected list sends nothing:
+  "Add items to choose what to send."
+- **Fill Mail** uses the picked profile's mode. Before each attachment it checks the slot again (same
+  item, not locked, allowed by the rule, mailable). Changing the mode of the profile Fill Mail is
+  working for stops it; changing its mode or lists drops a planned refill. Count, stacks and value
+  follow the active rule. Take All and Gold only are unchanged.
+
 ## 0.9.0 — Recipient profiles, account-wide settings (2026-12-04)
 - **Recipient profiles** instead of one banker: each has a lasting id (`p1`, `p2`…, never reused and
   independent of its name and place), a name ("Banker", "Alchemy"…), a recipient character and its
