@@ -1,5 +1,84 @@
 # NgcFarm Mailer changelog
 
+## 1.0.0 — Finances moved to NgcFinances (2026-12-04)
+- **Finances removed from Mailer**: the Finances tab (mailbox frame and module page), its recording
+  (`Finance.lua`) and panel (`FinanceUI.lua`) are gone; Mailer records no money, so one gold change is
+  never recorded twice. The new **NgcFinances** module owns account-wide finances and imports the old
+  `finance` records once on its first login (then removes them).
+- A small **Finances** button (frame and page) opens the NgcFinances window; it is hidden when
+  NgcFinances is not installed. An error inside NgcFinances never breaks Mailer.
+- The frame keeps the mail window's size on every tab (the Finances size and placement code is gone).
+- Recipient faction check: from `NgcFinancesAPI.FindCharacter` (optional), only for an exact match.
+  Includes 0.10.0 (send mode), which was never released on its own.
+
+## 0.10.0 — Send mode: selected items only (2026-12-04)
+- **Send mode** per recipient profile: *All except ignored* (as before: every mailable item except
+  Ignored) or *Selected items only* (only the item ids on the profile's Selected list). Profiles from
+  0.9.0 keep *All except ignored*. Settings stay account-wide.
+- Each profile has two independent lists, **Ignored** and **Selected**, by item id without duplicates.
+  Switching the mode changes neither list; only the list of the mode works.
+- The rule tab follows the mode: **Ignored (N)** or **Selected (N)**, with the two mode buttons on
+  top (mailbox frame: for the profile at "To:"; settings → Recipients: for the profile selected
+  there). In Selected mode: add an item by dragging it from the bags onto **+** (or onto the box), or by
+  an item link (shift-click into the box) or an item ID. The list shows icon, name and how many are in
+  the bags now (0 when none: it stays on the list and goes again once you have it; red: in the bags
+  but cannot be mailed). The x removes it from Selected; it does not go to Ignored.
+- Items stays the preview of what Fill Mail sends. Its x ignores the item (All except ignored) or takes
+  it off Selected (Selected items only); the tooltip says which. An empty Selected list sends nothing:
+  "Add items to choose what to send."
+- **Fill Mail** uses the picked profile's mode. Before each attachment it checks the slot again (same
+  item, not locked, allowed by the rule, mailable). Changing the mode of the profile Fill Mail is
+  working for stops it; changing its mode or lists drops a planned refill. Count, stacks and value
+  follow the active rule. Take All and Gold only are unchanged.
+
+## 0.9.0 — Recipient profiles, account-wide settings (2026-12-04)
+- **Recipient profiles** instead of one banker: each has a lasting id (`p1`, `p2`…, never reused and
+  independent of its name and place), a name ("Banker", "Alchemy"…), a recipient character and its
+  own ignored items. Several profiles may name the same character. One profile is the default.
+- **Account-wide**: profiles, recipients, ignored items, the default, Gold only and the other options
+  live once in `NgcFarmDB.modules.mailer` (NgcFarm's account SavedVariables) and are the same on every
+  character of this WoW account on this computer (no sync between computers or clients running at
+  the same time). Not saved: bags, mail, the profile picked at the open mailbox, running Fill Mail /
+  Take All. Settings page: "Settings are shared across characters on this account."
+- **Mailer frame**: tabs Items / Ignored (n) / Finances right under the header; a fixed bottom panel
+  (item and stack count, Total and Sort on Items; Take All + Gold only; "To:" with the recipient
+  dropdown; Fill Mail). The list ends above the panel. The dropdown shows "Profile — Character",
+  cut to its width, the full text in its tooltip. Every mailbox visit starts with the default; the pick
+  stays while the mailbox is open (also when the frame is hidden). Switching refreshes Items, Ignored,
+  the count and the sums at once. Finances keeps its big size and gives it back on the other tabs.
+- **Settings → Recipients**: profile tabs (paged with < > past six) and **+** (new profiles "Alt 1",
+  "Alt 2"…), Profile name, Character, Set as default, Delete profile (click twice; never the last one;
+  the default deleted: the first profile becomes the default), "Ignored items for this recipient".
+- **Ignored per profile**: the red x and Restore change only the picked profile (by item id, also for
+  items not in the bags). The Ignored tab and the settings list are the same data. Not related to
+  NgcFarm's farm item exclusions.
+- **Fill Mail** uses the picked profile's recipient and ignored items, as a snapshot: while it runs
+  the profile cannot be switched and its recipient, ignored items or the profile itself cannot be
+  changed or deleted; a delayed step of an older run does nothing; closing the mailbox stops it.
+  Short messages for no recipient, an invalid name, this character, another realm the client does
+  not connect to (`GetAutoCompleteRealms`), or a recipient Mailer knows is of the other faction.
+  A mail started for someone else, gold or COD: it stops and changes nothing (as before). The refill
+  after a send runs only for the profile it was prepared for.
+- **Recipients are unambiguous**: a name without a realm keeps the realm it was entered on (never the
+  realm of whoever is logged in later). WoW Forever has no realms: "First Surname" (or "First-Surname")
+  is the full name. A profile naming the logged-in character stays, is marked "This character" and
+  Fill Mail explains why it does nothing; the default is not changed.
+- **Character key** (history, finances): "First-Surname" on WoW Forever (from `UnitFullName` /
+  `UnitName` / the player GUID), "Name-Realm" on realm servers. Before, WoW Forever gave "Ada-" to
+  both "Ada Stone" and "Ada Bank". `/ngcmailer` prints the key Mailer uses.
+- **Migration** (versioned, idempotent): every old per-character banker + ignored list (and the 0.2.0
+  account one) is merged once: the logged-in character first (its banker becomes the default when the
+  account has none), then the others. The same recipient with the same ignored items merges; the same
+  recipient with other ignored items becomes its own profile, named after its character ("Banker
+  (Bram)"); ignored lists are never added together. Each merged character is remembered, so old
+  data never brings back a deleted or renamed profile. The old data stays untouched in `chars`.
+- **Finances** stays per character and is never assigned to a recipient profile. An old record under
+  a key like "Ada-" moves to the new key of one character only: the first to log in with that first
+  name, unless a profile names another character with that first name (then only that one, usually
+  the banker). Old operations are never split or copied. No new account-wide view.
+- Take All and Gold only work on the logged-in character's mailbox whatever profile is picked; Gold
+  only stays one setting, not per profile.
+
 ## 0.8.2 — Gold only tooltip (2026-11-29)
 - The Gold only tooltip reads "Collect gold. Leave items in the mailbox." (same wording as NgcFarm 2.18.0).
 

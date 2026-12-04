@@ -150,7 +150,7 @@ NgcFarmAPI.DB('mailer').ignored = {[1234] = {name = 'Old Ignored'}}
 
 local ns = {}
 local function loadAddon(n)                                  -- the files of the TOC, in order
-    for _, file in ipairs({'Mailer.lua', 'Finance.lua', 'FinanceUI.lua'}) do assert(loadfile(file))('NgcFarm_Mailer', n) end
+    for _, file in ipairs({'Mailer.lua'}) do assert(loadfile(file))('NgcFarm_Mailer', n) end
 end
 loadAddon(ns)
 local M = ns.Mailer
@@ -176,12 +176,12 @@ check('registers as the NgcFarm module "mailer" with the Mailer icon', function(
     assert(M._events.events.MAIL_SHOW and M._events.events.MAIL_SEND_INFO_UPDATE and M._events.events.GET_ITEM_INFO_RECEIVED)
 end)
 
-check('settings are per character; 0.2.0 data moves to the first character', function()
-    assert(M.Banker() == 'Oldbank' and M.DB().ignored[1234])
+check('settings are account-wide; 0.2.0 data becomes the default profile', function()
+    assert(M.Banker() == 'Oldbank' and M.ActiveProfile().ignored[1234])
     local m = db.mailer
-    assert(m.chars['Farmer-LivingFlame'] and m.banker == nil and m.ignored == nil)
+    assert(m.recipients and m.recipients.migrated['@account'] and #M.Profiles() == 1)
     player = 'Alt'
-    assert(M.Banker() == nil and next(M.DB().ignored) == nil, 'another character starts empty')
+    assert(M.Banker() == 'Oldbank' and M.ActiveProfile().ignored[1234], 'another character sees the same profiles')
     player = 'Farmer'
     M.Unignore(1234)
 end)
@@ -205,7 +205,7 @@ check('module page: banker saved from the edit box; a bad name is not saved and 
     registered.Build(page, NgcFarmAPI)
     page.banker:SetText('  Bankalt ')
     page.banker.scripts.OnEnterPressed(page.banker)
-    assert(M.Banker() == 'Bankalt' and page.status:GetText():find('Bankalt', 1, true))
+    assert(M.Banker() == 'Bankalt' and page.banker:GetText() == 'Bankalt')
     page.banker:SetText('Bank 4')
     page.banker.scripts.OnEnterPressed(page.banker)
     assert(M.Banker() == 'Bankalt', 'kept the old one')
@@ -284,7 +284,7 @@ check('red x ignores (all stacks of it); Ignored tab with Restore; module page i
     local row; for _, r in ipairs(f.list.rows) do if r.data and r.data.id == 2589 then row = r end end
     assert(row and row.action.text.text:find('x', 1, true))
     row.action.scripts.OnClick(row.action)
-    assert(M.DB().ignored[2589] and M.DB().ignored[2589].name == 'Linen Cloth')
+    assert(M.ActiveProfile().ignored[2589] and M.ActiveProfile().ignored[2589].name == 'Linen Cloth')
     assert(not visibleRows(f.list):find('2589'), 'both linen stacks gone')
     assert(f.tabIgnored.text == 'Ignored (1)' and M.page.tabIgnored.text == 'Ignored (1)')
     f.tabIgnored.scripts.OnClick(f.tabIgnored)
@@ -292,7 +292,7 @@ check('red x ignores (all stacks of it); Ignored tab with Restore; module page i
     M.page.tabIgnored.scripts.OnClick(M.page.tabIgnored)
     assert(visibleRows(M.page.ignoredList) == '2589', 'same data on the module page')
     M.page.ignoredList.rows[1].action.scripts.OnClick(M.page.ignoredList.rows[1].action)
-    assert(M.DB().ignored[2589] == nil and visibleRows(f.list) == '' and f.tabIgnored.text == 'Ignored (0)', 'synced')
+    assert(M.ActiveProfile().ignored[2589] == nil and visibleRows(f.list) == '' and f.tabIgnored.text == 'Ignored (0)', 'synced')
     f.tabItems.scripts.OnClick(f.tabItems)
     assert(visibleRows(f.list):find('2589'), 'back on Items')
     M.page.tabMain.scripts.OnClick(M.page.tabMain)
@@ -392,9 +392,9 @@ check('Fill Mail: refused items, closing the mailbox, cursor in use, no banker, 
     Cursor = {bag = 0, slot = 1}
     ok, msg = M.Fill(); assert(not ok and msg:find('cursor', 1, true)); Cursor = nil
     M.SetBanker('farmer-LivingFlame')
-    ok, msg = M.Fill(); assert(not ok and msg:find('is the banker', 1, true))
+    ok, msg = M.Fill(); assert(not ok and msg:find('is the recipient', 1, true))
     M.SetBanker('')
-    ok, msg = M.Fill(); assert(not ok and msg:find('No banker set', 1, true) and attachedCount() == 0)
+    ok, msg = M.Fill(); assert(not ok and msg:find('No recipient', 1, true) and attachedCount() == 0)
     M.RefreshFrame()
     assert(M.frame.fill.enabledFlag == false, 'Fill Mail disabled without a banker')
     M.SetBanker('Bankalt')
@@ -545,7 +545,7 @@ check('module page Items: the bag list away from the mailbox, with values and th
     assert(visibleRows(page.itemsList) == '2318,2589,4306,765', 'sorted by name')
     page.itemsSort.scripts.OnClick(page.itemsSort)
     page.itemsList.rows[1].action.scripts.OnClick(page.itemsList.rows[1].action)
-    assert(M.DB().ignored[4306] and not visibleRows(page.itemsList):find('4306'), 'ignored from the page')
+    assert(M.ActiveProfile().ignored[4306] and not visibleRows(page.itemsList):find('4306'), 'ignored from the page')
     M.Unignore(4306)
     page.tabMain.scripts.OnClick(page.tabMain)
     event('MAIL_SHOW')
@@ -646,7 +646,7 @@ check('Gold only: money from every mail with money; items, item-only mail and CO
     assert(M.InboxCount() == 3, 'money only, money + items, NgcFarm with money: ' .. M.InboxCount())
     local f = M.frame
     M.RefreshFrame()
-    assert(f.take.text == 'Take All (3)' and f.goldInfo.text == '3 mails, 2900c', tostring(f.goldInfo.text))
+    assert(f.take.text == 'Take All (3)' and M.GoldSummary() == '3 mails, 2900c', M.GoldSummary())
     runTake()
     restore()
     assert(itemTakes == 0 and moneyTakes == 3, ('money %d, items %d'):format(moneyTakes, itemTakes))
@@ -660,11 +660,11 @@ check('Gold only: money from every mail with money; items, item-only mail and CO
     assert(bySender.Scammer.cod == 100 and bySender.Scammer.items[1] == 2589, 'COD untouched')
     assert(M.message:find('Took 2900c from mail. Items stay in the mailbox.', 1, true), M.message)
     M.RefreshFrame()
-    assert(f.goldInfo.text == 'No mail with money.' and f.take.enabledFlag == false)
+    assert(M.GoldSummary() == 'No mail with money.' and f.take.enabledFlag == false)
     local ok, msg = M.TakeAll()
     assert(ok and msg == 'No mail with money to take.')
     M.SetGoldOnly(false)
-    assert(f.goldInfo.text == '' and M.InboxCount() == 2, 'standard mode: the two NgcFarm mails, items left in them')
+    assert(M.GoldSummary() == '' and M.InboxCount() == 2, 'standard mode: the two NgcFarm mails, items left in them')
 end)
 
 check('Gold only: full bags do not stop it (money needs no bag space)', function()
