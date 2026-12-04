@@ -169,7 +169,7 @@ db.mailer = legacy()
 local ns, M
 local function loadAddon()                                  -- the files of the TOC, in order (also: /reload)
     ns = {}
-    for _, file in ipairs({'Mailer.lua', 'Finance.lua', 'FinanceUI.lua'}) do assert(loadfile(file))('NgcFarm_Mailer', ns) end
+    for _, file in ipairs({'Mailer.lua'}) do assert(loadfile(file))('NgcFarm_Mailer', ns) end
     M = ns.Mailer
 end
 loadAddon()
@@ -357,16 +357,30 @@ end)
 check('a recipient known to be of the other faction: Fill Mail explains instead of trying', function()
     db.mailer = {}; reload()
     local p = M.DefaultProfile()
-    login('Hordie', nil, 'Living Flame'); faction = 'Horde'
-    ns.Finance.Char()                                       -- Finance knows this character's faction
     login('Farmer', nil, 'Living Flame'); faction = 'Alliance'
     M.SetProfileCharacter(p.id, 'Hordie')
+    assert(M.CanMail(p), 'without NgcFinances nobody knows the faction: the game decides')
+    local asked
+    NgcFinancesAPI = {FindCharacter = function(name, r)            -- NgcFinances knows your characters
+        asked = r
+        if name == 'Hordie' then return {name = 'Hordie', faction = 'Horde', exact = true} end
+        if name == 'Hor' then return {name = 'Hordie', faction = 'Horde', exact = false} end
+    end}
     local ok, msg = M.CanMail(p)
     assert(not ok and msg:find('Hordie is Horde', 1, true), tostring(msg))
+    assert(asked == 'LivingFlame', 'the realm is passed: same names on other realms are other characters')
     faction = 'Horde'
     assert(M.CanMail(p))
+    faction = 'Alliance'
+    M.SetProfileCharacter(p.id, 'Hor')
+    assert(M.CanMail(p), 'a first-name guess never refuses')
     M.SetProfileCharacter(p.id, 'Stranger')
     assert(M.CanMail(p), 'unknown characters: the game decides')
+    NgcFinancesAPI = {FindCharacter = function() error('broken module') end}
+    M.SetProfileCharacter(p.id, 'Hordie')
+    assert(M.CanMail(p), 'an error in NgcFinances never breaks Mailer')
+    NgcFinancesAPI = nil
+    faction = 'Horde'
 end)
 
 -- Profiles --------------------------------------------------------------------------------------
@@ -541,7 +555,7 @@ check('refill after a send only for the same profile: a new pick is never mailed
     resetBags(); clearMail()
 end)
 
--- Take All, Finances -----------------------------------------------------------------------------
+-- Take All, Finances button -----------------------------------------------------------------------------
 check('Take All and Gold only: this character\'s mailbox, whatever profile is picked', function()
     local inboxes = {}
     local bank, alch = M.DefaultProfile(), byName('Banker (Chlebek)')
@@ -560,28 +574,33 @@ check('Take All and Gold only: this character\'s mailbox, whatever profile is pi
     M.SetGoldOnly(false); inbox = {}
 end)
 
-check('Finances: per character with a stable key; old "Ngc-" goes to the banker only; the profile does not matter', function()
+check('Finances moved to NgcFinances: the button only opens it; no money is recorded; old data is not touched', function()
     db.mailer = legacy(); reload()
-    local F = ns.Finance
-    login('Ngc', 'Fadheit')
-    local c, key = F.Char()
-    assert(key == 'Ngc-Fadheit' and c.since ~= 1, 'Ngc Fadheit starts its own record: "Ngc-" is reserved for the banker Ngc Bank')
-    assert(F.DB().chars['Ngc-'], 'old record not touched')
     login('Ngc', 'Bank')
-    c, key = F.Char()
-    assert(key == 'Ngc-Bank' and c.since == 1 and c.days[20000].ah == 500 and c.adoptedFrom == 'Ngc-', 'the banker keeps its history')
-    assert(F.DB().chars['Ngc-'] == nil, 'moved, not copied')
-    login('Chlebek', 'Bozy')
-    c, key = F.Char()
-    assert(key == 'Chlebek-Bozy' and c.since == 2, 'one character with that first name: adopted')
-    login('Ngc', 'Bank')
-    event('MAIL_SHOW')
-    local before = F.Char()
-    M.SelectProfile(byName('Banker (Chlebek)').id)
-    assert(F.Char() == before and select(2, F.Char()) == 'Ngc-Bank', 'the recipient profile never changes whose finances these are')
-    assert(F.IsOwnCharacter('Chlebek Bozy') and not F.IsOwnCharacter('Ngc Bank'), 'transfers from own characters by full name')
+    event('MAIL_SHOW'); M.ShowFrame()
+    local f = M.frame
+    assert(f.tabFinance.shown == false, 'without NgcFinances the button is hidden')
+    assert(M.OpenFinances() == false)
+    local opened
+    NgcFinancesAPI = {Open = function(tab) opened = tab; return true end}
+    M.RefreshFrame()
+    assert(f.tabFinance.shown == true, 'with NgcFinances the button shows')
+    f.tabFinance.scripts.OnClick(f.tabFinance)
+    assert(opened == 'overview', 'a click opens the NgcFinances window')
+    M.SetView('finance')
+    assert(f.view == 'items' and f.w == 338, 'no Finances view in Mailer any more')
+    NgcFinancesAPI = {Open = function() error('broken module') end}
+    assert(M.OpenFinances() == false, 'an error in NgcFinances never breaks Mailer')
+    NgcFinancesAPI = nil
+    M.RefreshFrame()
+    assert(f.tabFinance.shown == false)
+    assert(ns.Finance == nil and M.KnownCharacter == nil and M.Kit == nil, 'no finance code left')
+    inbox = {{sender = 'X', subject = 'Hi', money = 50, items = {}}}
+    M.SetGoldOnly(true); M.TakeAll()
+    for _ = 1, 30 do if not M.Taking() then break end; event('MAIL_INBOX_UPDATE') end
+    assert(db.mailer.finance.chars['Ngc-'].seq == 5, 'Mailer never writes the old finance records (NgcFinances imports them)')
+    M.SetGoldOnly(false); inbox = {}
     event('MAIL_CLOSED')
-    login('Ngc', 'Fadheit')
 end)
 
 -- Layout ---------------------------------------------------------------------------------------
@@ -589,10 +608,9 @@ check('layout: tabs do not change the size; the bottom panel is fixed; the last 
     event('MAIL_SHOW')
     local f = M.frame
     M.ShowFrame()
-    for _, v in ipairs({'items', 'ignored', 'finance', 'ignored', 'items'}) do
+    for _, v in ipairs({'items', 'ignored', 'items', 'ignored', 'items'}) do
         M.SetView(v)
-        if v == 'finance' then assert(f.w > 338 and f.total.shown == false and f.sort.shown == false, 'no item totals on Finances')
-        else assert(f.w == 338 and f.h == 424, v .. ': ' .. f.w .. 'x' .. f.h) end
+        assert(f.w == 338 and f.h == 424, v .. ': ' .. f.w .. 'x' .. f.h)
     end
     local listBottom = -M.CONTENT_Y + f.list.h
     assert(listBottom <= f.h - M.BOTTOM_H, ('list %d ends above the panel at %d'):format(listBottom, f.h - M.BOTTOM_H))

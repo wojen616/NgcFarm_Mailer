@@ -1,5 +1,16 @@
 # NgcFarm Mailer changelog
 
+## 1.0.0 — Finances moved to NgcFinances (2026-12-04)
+- **Finances removed from Mailer**: the Finances tab (mailbox frame and module page), its recording
+  (`Finance.lua`) and panel (`FinanceUI.lua`) are gone; Mailer records no money, so one gold change is
+  never recorded twice. The new **NgcFinances** module owns account-wide finances and imports the old
+  `finance` records once on its first login (then removes them).
+- A small **Finances** button (frame and page) opens the NgcFinances window; it is hidden when
+  NgcFinances is not installed. An error inside NgcFinances never breaks Mailer.
+- The frame keeps the mail window's size on every tab (the Finances size and placement code is gone).
+- Recipient faction check: from `NgcFinancesAPI.FindCharacter` (optional), only for an exact match.
+  Includes 0.10.0 (send mode), which was never released on its own.
+
 ## 0.10.0 — Send mode: selected items only (2026-12-04)
 - **Send mode** per recipient profile: *All except ignored* (as before: every mailable item except
   Ignored) or *Selected items only* (only the item ids on the profile's Selected list). Profiles from

@@ -150,7 +150,7 @@ NgcFarmAPI.DB('mailer').ignored = {[1234] = {name = 'Old Ignored'}}
 
 local ns = {}
 local function loadAddon(n)                                  -- the files of the TOC, in order
-    for _, file in ipairs({'Mailer.lua', 'Finance.lua', 'FinanceUI.lua'}) do assert(loadfile(file))('NgcFarm_Mailer', n) end
+    for _, file in ipairs({'Mailer.lua'}) do assert(loadfile(file))('NgcFarm_Mailer', n) end
 end
 loadAddon(ns)
 local M = ns.Mailer
