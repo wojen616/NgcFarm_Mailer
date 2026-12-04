@@ -7,6 +7,8 @@ local _, ns = ...
 --  * Items: the mailable items in your bags (profession / reagent bags too) that the picked profile
 --    sends: send mode "All except ignored" or "Selected items only"; a click on a row skips the item
 --    until the Mailer is closed (struck through), the green + / red - put it on Selected / Ignored
+--  * every item list is grouped by the game's item class (collapsible headers, per profile and list)
+--  * the logo / title of the frame open the Mailer settings in NgcFarm's main window
 --  * Fill Mail: Send Mail tab, the profile's recipient, stacks attached one at a time; it never sends
 --  * Ignored: its own tab here and on the module page (same data); Restore brings an item back
 --  * after you send a Mailer mail, the next one is filled (option); Take All on this character's
@@ -14,7 +16,7 @@ local _, ns = ...
 --  * values per item (NgcFarm prices), a history of what went to the recipients
 --  * Finances moved to the NgcFinances module (1.0.0): Mailer records no money. The Finances button
 --    (frame and page) opens NgcFinances when it is installed; without it the button is hidden.
-local Mailer = {VERSION = '1.2.0'}
+local Mailer = {VERSION = '1.3.0'}
 ns.Mailer = Mailer
 _G.NgcFarmMailer = Mailer
 
@@ -456,6 +458,7 @@ function Mailer.DeleteProfile(id)
     for i, pid in ipairs(r.order) do if pid == id then at = i end end
     table.remove(r.order, at)
     r.profiles[id] = nil
+    if type(moduleDB().groups) == 'table' then moduleDB().groups[id] = nil end
     if r.default == id then r.default = r.order[1] end       -- the first profile: predictable
     if Mailer.activeId == id then Mailer.activeId = r.default; Mailer.message = nil; Mailer.refillPending = false end
     Mailer.RefreshAll()
@@ -535,6 +538,58 @@ end
 local function requestItem(id)
     if C_Item and C_Item.RequestLoadItemDataByID then pcall(C_Item.RequestLoadItemDataByID, id) end
 end
+-- Item class of an item id, from the game's item data (WoW Forever: C_Item.GetItemInfoInstant /
+-- C_Item.GetItemClassInfo; the old globals elsewhere). Returns the class id (the group key) and its
+-- localized name, or nil while the client has no data for the item (then it is requested).
+local OTHER, OTHER_KEY = 'Other', 'other'
+local classNames, itemClass = {}, {}       -- [classID] = localized name; [itemID] = classID (once known)
+local function call(t, name, ...)
+    local fn = t and t[name]
+    if type(fn) ~= 'function' then return end
+    return select(2, pcall(fn, ...))
+end
+local function pack(ok, ...) if ok then return {...} end end
+local function infoInstant(id)
+    local fn = C_Item and C_Item.GetItemInfoInstant or _G.GetItemInfoInstant
+    if type(fn) ~= 'function' then return end
+    return pack(pcall(fn, id))
+end
+local function infoFull(id)
+    local fn = C_Item and C_Item.GetItemInfo or _G.GetItemInfo
+    if type(fn) ~= 'function' then return end
+    return pack(pcall(fn, id))
+end
+local function className(classID, fallback)
+    if classNames[classID] then return classNames[classID] end
+    local n = call(C_Item, 'GetItemClassInfo', classID)
+    if type(n) ~= 'string' or n == '' then n = call(_G, 'GetItemClassInfo', classID) end
+    if type(n) ~= 'string' or n == '' then n = type(fallback) == 'string' and fallback ~= '' and fallback or nil end
+    if n then classNames[classID] = n end
+    return n
+end
+function Mailer.Category(id)
+    id = tonumber(id)
+    if not id then return OTHER_KEY, OTHER end
+    local cid = itemClass[id]
+    if cid then return cid, className(cid) or OTHER end
+    local typeName
+    local r = infoInstant(id)                            -- itemID, itemType, subType, equipLoc, icon, classID
+    if r and r[1] and type(r[6]) == 'number' then cid, typeName = r[6], r[2] end
+    if not cid then
+        r = infoFull(id)                                 -- ..., [6] itemType, ..., [12] classID
+        if r and r[1] and type(r[12]) == 'number' then cid, typeName = r[12], r[6] end
+    end
+    if not cid then
+        if C_Item and C_Item.RequestLoadItemDataByID then pcall(C_Item.RequestLoadItemDataByID, id) end
+        return OTHER_KEY, OTHER
+    end
+    local name = className(cid, typeName)
+    if not name then return OTHER_KEY, OTHER end
+    itemClass[id] = cid
+    return cid, name
+end
+Mailer.OTHER = OTHER
+
 local function itemIcon(id)
     if C_Item and C_Item.GetItemIconByID then return C_Item.GetItemIconByID(id) end
     if GetItemIcon then return GetItemIcon(id) end
@@ -1347,6 +1402,58 @@ function Mailer.ClearHistory()
 end
 
 ---------------------------------------------------------------------------------------------
+-- Groups: every item list is shown by item class, in a stable order (class id; Other last), the
+-- list's own sort inside a group. A header (arrow, class name, number of different items) folds
+-- its group. Folded groups: NgcFarmDB.modules.mailer.groups[profileId][list][classKey] = true
+-- (list = 'items' | 'ignored' | 'selected'); groups are open by default. Only the view changes:
+-- skips, Selected / Ignored, Fill Mail, counts and Total do not.
+---------------------------------------------------------------------------------------------
+local function foldStore(profileId, kind, make)
+    local m = moduleDB()
+    if type(m.groups) ~= 'table' then if not make then return nil end; m.groups = {} end
+    local pid = profileOf(profileId).id
+    local byProfile = m.groups[pid]
+    if type(byProfile) ~= 'table' then if not make then return nil end; byProfile = {}; m.groups[pid] = byProfile end
+    local t = byProfile[kind]
+    if type(t) ~= 'table' then if not make then return nil end; t = {}; byProfile[kind] = t end
+    return t
+end
+function Mailer.Folded(profileId, kind, key)
+    local t = foldStore(profileId, kind)
+    return t ~= nil and t[tostring(key)] == true
+end
+function Mailer.ToggleGroup(profileId, kind, key)
+    local t = foldStore(profileId, kind, true)
+    key = tostring(key)
+    if t[key] then t[key] = nil else t[key] = true end
+    Mailer.RefreshAll()
+    return t[key] == true
+end
+-- The rows a list shows: a header per non-empty group, then (when open) its items in list order.
+function Mailer.Group(data, profileId, kind)
+    local groups, byKey = {}, {}
+    for _, e in ipairs(data or {}) do
+        local key, name = Mailer.Category(e.id)
+        local g = byKey[key]
+        if not g then g = {header = true, key = key, name = name, items = {}}; byKey[key] = g; groups[#groups + 1] = g end
+        g.items[#g.items + 1] = e
+    end
+    table.sort(groups, function(a, b)
+        if (a.key == OTHER_KEY) ~= (b.key == OTHER_KEY) then return b.key == OTHER_KEY end
+        if a.key == OTHER_KEY then return false end
+        return a.key < b.key
+    end)
+    local out = {}
+    for _, g in ipairs(groups) do
+        g.count = #g.items                                     -- different items, not stacks or units
+        g.folded = Mailer.Folded(profileId, kind, g.key)
+        out[#out + 1] = g
+        if not g.folded then for _, e in ipairs(g.items) do out[#out + 1] = e end end
+    end
+    return out, groups
+end
+
+---------------------------------------------------------------------------------------------
 -- A scrolling list of item rows (manual rows, mouse wheel). mode 'items' (count, value; a click on
 -- the name or the row skips / includes the item, green + = Selected, red - = Ignored), 'selected'
 -- (red x) or 'ignored' (Restore).
@@ -1421,10 +1528,13 @@ local function newRow(L, i)
     local r = CreateFrame('Button', nil, L)
     place(r, 'TOPLEFT', 0, -(i - 1) * ROW)
     local bg = r:CreateTexture(nil, 'BACKGROUND'); try(bg, 'SetAllPoints')
-    try(bg, 'SetColorTexture', 1, 1, 1, i % 2 == 0 and .03 or 0)
+    r.bg, r.stripe = bg, i % 2 == 0 and .03 or 0
+    try(bg, 'SetColorTexture', 1, 1, 1, r.stripe)
     try(r, 'SetHighlightTexture', WHITE)
     local hl = try(r, 'GetHighlightTexture'); if hl then try(hl, 'SetVertexColor', 1, 1, 1, .06) end
     r.list = L
+    -- Group header: an arrow (NgcFarm's own expand / collapse textures) where the icon is.
+    r.arrow = r:CreateTexture(nil, 'ARTWORK'); r.arrow:SetSize(12, 12); place(r.arrow, 'LEFT', 7, 0); r.arrow:Hide()
     r.icon = r:CreateTexture(nil, 'ARTWORK'); r.icon:SetSize(18, 18); place(r.icon, 'LEFT', 4, 0)
     try(r.icon, 'SetTexCoord', .07, .93, .07, .93)
     -- The icon keeps what it did before (the item tooltip, no click action): its own mouse area,
@@ -1470,16 +1580,32 @@ local function newRow(L, i)
     r.action = act
     r.plus = pictogram(r, 'selected', {.35, .85, .45})
     r.minus = pictogram(r, 'ignored', {1, .3, .3})
-    -- Items: a click on the name or the row only skips / includes the item (this window session).
+    -- A group header folds / opens its group (nothing else); on Items a click on an item's name or
+    -- row only skips / includes it (this window session). Controls on the row have their own clicks.
     r:SetScript('OnClick', function(self)
+        local g = self.group
+        if g then
+            Mailer.ToggleGroup(L.profileId, L.mode, g.key)
+            if GameTooltip then try(GameTooltip, 'Hide') end
+            return
+        end
         local e = self.data
         if not e or L.mode ~= 'items' then return end
         Mailer.ToggleSkip(e.id, L.profileId)
         if GameTooltip and self.data and try(GameTooltip, 'IsOwned', self) ~= false then itemTooltip(self, L, self.data, true) end
     end)
     r:SetScript('OnEnter', function(self)
+        if not GameTooltip then return end
+        local g = self.group
+        if g then
+            GameTooltip:SetOwner(self, 'ANCHOR_RIGHT')
+            GameTooltip:SetText(('%s (%d)'):format(g.name, g.count))
+            GameTooltip:AddLine(g.folded and 'Click to expand.' or 'Click to collapse.', 1, 1, 1, true)
+            GameTooltip:Show()
+            return
+        end
         local e = self.data
-        if not (e and GameTooltip) then return end
+        if not e then return end
         itemTooltip(self, L, e, true)
     end)
     r:SetScript('OnLeave', function() if GameTooltip then GameTooltip:Hide() end end)
@@ -1497,13 +1623,11 @@ local function layoutRow(r, w, mode)
     local cross = items or mode == 'selected'
     local actW = items and PICTO * 2 or (cross and 18 or 60)
     r:SetSize(w - 8, ROW)
+    r.headW = math.max(40, w - 8 - 40)
     if items then
-        r.action:Hide()
         place(r.minus, 'RIGHT', r, 'RIGHT', 0, 0)
         place(r.plus, 'RIGHT', r, 'RIGHT', -PICTO, 0)
-        r.plus:Show(); r.minus:Show()
     else
-        r.plus:Hide(); r.minus:Hide(); r.action:Show()
         r.action:SetWidth(actW); try(r.action.text, 'SetWidth', actW)
         r.action.text:SetText(cross and '|cffff3b3bx|r' or ('|cff%sRestore|r'):format(GREEN_HEX))
     end
@@ -1517,9 +1641,33 @@ local function layoutRow(r, w, mode)
 end
 -- One row's look for its data. Every field is set each time: a reused row never keeps the strike,
 -- the grey or the + / - state of the item it showed before.
+local MEDIA_NGC = 'Interface\\AddOns\\NgcFarm\\Media\\'
+-- A group header row: arrow, class name, number of different items; no item controls.
+local function paintHeader(L, r, g)
+    local T, gc = theme(), gold()
+    r.group, r.data, r.skipped = g, nil, false
+    try(r.bg, 'SetColorTexture', 1, 1, 1, .06)
+    r.icon:Hide(); r.iconHit:Hide(); r.strike:Hide()
+    r.plus:Hide(); r.minus:Hide(); r.action:Hide()
+    r.count:SetText(''); r.value:SetText('')
+    try(r.arrow, 'SetTexture', MEDIA_NGC .. (g.folded and 'expand.tga' or 'collapse.tga'))
+    try(r.arrow, 'SetVertexColor', gc[1], gc[2], gc[3], .9)
+    r.arrow:Show()
+    try(r.name, 'SetWidth', r.headW or r.nameW)
+    r.name:SetText(('%s  |cff%s%d|r'):format(g.name, DIM_HEX, g.count))
+    try(r.name, 'SetTextColor', gc[1], gc[2], gc[3])
+end
+Mailer.PaintHeader = paintHeader
 local function paintRow(L, r, e)
     local T = theme()
     local items, values = L.mode == 'items', Mailer.HasValues()
+    -- back from a header (or another mode): the item parts and the controls of this list
+    r.group = nil
+    r.arrow:Hide(); r.icon:Show(); r.iconHit:Show()
+    try(r.bg, 'SetColorTexture', 1, 1, 1, r.stripe or 0)
+    try(r.name, 'SetWidth', r.nameW)
+    if items then r.action:Hide(); r.plus:Show(); r.minus:Show()
+    else r.plus:Hide(); r.minus:Hide(); r.action:Show() end
     try(r.icon, 'SetTexture', e.icon or itemIcon(e.id) or 'Interface\\Icons\\INV_Misc_QuestionMark')
     local off = items and Mailer.Skipped(e.id, L.profileId)
     r.skipped = off or false
@@ -1582,6 +1730,11 @@ local function makeList(parent, x, y, w, h)
         self.data, self.mode, self.emptyText = data or {}, mode or self.mode, emptyText
         self:Paint()
     end
+    -- What the rows show: headers and the items of open groups (folding never touches self.data).
+    function L:Display()
+        self.display, self.groups = Mailer.Group(self.data, self.profileId, self.mode)
+        return self.display
+    end
     function L:Paint()
         if not self.visible then return end
         local layout = self.mode .. tostring(Mailer.HasValues())
@@ -1589,20 +1742,24 @@ local function makeList(parent, x, y, w, h)
             for i = 1, self.visible do layoutRow(self.rows[i], self.w, self.mode) end
             self.layoutMode = layout
         end
-        local total = #self.data
+        local display = self:Display()
+        local total = #display
         self.offset = math.max(0, math.min(self.offset, total - self.visible))
         for i = 1, self.visible do
-            local r, e = self.rows[i], self.data[self.offset + i]
-            r.data = e
-            if e then
+            local r, e = self.rows[i], display[self.offset + i]
+            if e and e.header then
+                paintHeader(self, r, e)
+                r:Show()
+            elseif e then
+                r.data = e
                 paintRow(self, r, e)
                 r:Show()
             else
-                r.skipped = false; r.strike:Hide()
+                r.data, r.group, r.skipped = nil, nil, false; r.strike:Hide()
                 r:Hide()
             end
         end
-        self.empty:SetText(total == 0 and (self.emptyText or '') or '')
+        self.empty:SetText(#self.data == 0 and (self.emptyText or '') or '')
         if total > self.visible then
             local th = math.max(16, self.h * self.visible / total)
             self.thumb:SetHeight(th)
@@ -1968,6 +2125,47 @@ function Mailer.MailboxFrame()
     f.logo = f:CreateTexture(nil, 'ARTWORK'); f.logo:SetSize(26, 26); place(f.logo, 'TOPLEFT', 10, -8)
     try(f.logo, 'SetTexture', LOGO)
     f.title = label(f, 'NgcFarm Mailer', 44, -14, 200, 14); try(f.title, 'SetTextColor', g[1], g[2], g[3])
+    -- Logo and title: one button that opens the Mailer settings. A drag is passed on to the mail
+    -- window when it can be moved (the Mailer frame follows it); a drag never counts as a click.
+    local head = CreateFrame('Button', nil, f)
+    f.head = head
+    head:SetSize(200, 32); place(head, 'TOPLEFT', f, 'TOPLEFT', 6, -5)
+    try(head, 'SetHighlightTexture', WHITE)
+    local hh = try(head, 'GetHighlightTexture'); if hh then try(hh, 'SetVertexColor', 1, 1, 1, .05) end
+    try(head, 'RegisterForClicks', 'LeftButtonUp')
+    try(head, 'RegisterForDrag', 'LeftButton')
+    local function cursor()
+        local x, y = 0, 0
+        if GetCursorPosition then x, y = GetCursorPosition() end
+        return tonumber(x) or 0, tonumber(y) or 0
+    end
+    head:SetScript('OnMouseDown', function(self)
+        self.downX, self.downY = cursor(); self.dragged = false
+    end)
+    head:SetScript('OnDragStart', function(self)
+        self.dragged = true
+        if GameTooltip then try(GameTooltip, 'Hide') end
+        local MF = _G.MailFrame
+        if MF and try(MF, 'IsMovable') then self.moving = MF; try(MF, 'StartMoving') end
+    end)
+    head:SetScript('OnDragStop', function(self)
+        if self.moving then try(self.moving, 'StopMovingOrSizing'); self.moving = nil; Mailer.Layout() end
+        self.dragged = true                           -- the button-up after a drag is not a click
+    end)
+    head:SetScript('OnClick', function(self)
+        local x, y = cursor()
+        local moved = self.downX and (math.abs(x - self.downX) > 4 or math.abs(y - self.downY) > 4)
+        local dragged = self.dragged or moved
+        self.dragged, self.downX, self.downY = false, nil, nil
+        if dragged then return end
+        if GameTooltip then try(GameTooltip, 'Hide') end
+        Mailer.OpenSettings()
+    end)
+    head:SetScript('OnEnter', function(self)
+        if not GameTooltip then return end
+        GameTooltip:SetOwner(self, 'ANCHOR_RIGHT'); GameTooltip:SetText('Open Mailer settings'); GameTooltip:Show()
+    end)
+    head:SetScript('OnLeave', hideTip)
     f.close = CreateFrame('Button', nil, f)
     f.close:SetSize(22, 22); place(f.close, 'TOPRIGHT', -6, -8)
     f.close.text = label(f.close, 'x', 6, -2, 14, 16); try(f.close.text, 'SetTextColor', T.dim[1], T.dim[2], T.dim[3])
@@ -2078,6 +2276,7 @@ function Mailer.Layout()
     f.side = side
     f.accent:SetSize(w - 2, 2)
     try(f.title, 'SetWidth', w - 90)
+    f.head:SetSize(math.max(60, w - 6 - 34), 32)          -- up to the close button, never over it
     local bh = layoutBottom(f, w)
     local contentH = h + CONTENT_Y - bh - 4                       -- the content ends above the bottom panel
     f.contentH = contentH
@@ -2112,6 +2311,18 @@ function Mailer.SetView(view)
     if GameTooltip then try(GameTooltip, 'Hide') end
     Mailer.Layout()                                  -- every switch: size and place from the view alone
     Mailer.RefreshFrame()
+end
+
+-- The NgcFarm main window on the Mailer settings (Recipients), for the profile picked at the
+-- mailbox (the settings depend on the profile). NgcFarm's own navigation: NgcFarmAPI.Open.
+function Mailer.OpenSettings()
+    local id = Mailer.ActiveProfile().id
+    if not (API and API.Open and API.Open('mailer')) then return false end
+    if not Mailer.page then return false end
+    Mailer.page.view = 'main'
+    Mailer.PageView('main')
+    Mailer.PageProfile(id)
+    return true
 end
 
 function Mailer.ShowFrame()
@@ -2319,6 +2530,7 @@ function Mailer.Build(page, api)
     page.help = label(main, table.concat({
         'At a mailbox, the NgcFarm tab on the mail window opens the Mailer frame:',
         '  • Items: what in your bags can go to the recipient picked at "To:"; click an item to skip it until the Mailer closes; green + / red - add it to Selected / Ignored;',
+        '  • every item list is grouped by item class: click a group header to fold or open it; the logo or title opens this page;',
         '  • Fill Mail prepares the mail for that recipient (it never sends; it stops on another recipient, gold or COD);',
         '  • Take All empties NgcFarm mail on this character, with Gold only just the money; the recipient does not matter there;',
         '  • Finances (with the NgcFinances module): account gold, income and expenses, in its own window.',

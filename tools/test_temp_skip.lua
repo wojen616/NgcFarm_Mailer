@@ -455,11 +455,11 @@ end)
 
 check('reused rows: no strike or grey carried over to another item (sort, scroll, profile)', function()
     reset()
-    assert(f.list.rows[1].data.id == 4306)
+    assert(f.list.rows[2].data.id == 4306, 'row 1 is the group header')
     click(4306)
-    assert(f.list.rows[1].strike.shown)
-    M.ToggleSort()                                        -- by name: row 1 shows Empty Vial now
-    assert(f.list.rows[1].data.id == 3371 and not f.list.rows[1].strike.shown and not f.list.rows[1].skipped)
+    assert(f.list.rows[2].strike.shown)
+    M.ToggleSort()                                        -- by name: row 2 shows Empty Vial now
+    assert(f.list.rows[2].data.id == 3371 and not f.list.rows[2].strike.shown and not f.list.rows[2].skipped)
     assert(rowFor(f.list, 4306).strike.shown)
     M.ToggleSort()
     M.SelectProfile('p2')
@@ -467,10 +467,10 @@ check('reused rows: no strike or grey carried over to another item (sort, scroll
     M.SelectProfile('p1')
     -- the rule tab reuses the same rows: never struck there
     f.tabIgnored.scripts.OnClick(f.tabIgnored)
-    for _, r in ipairs(f.list.rows) do if r.shown then assert(not r.strike.shown and not r.plus.shown and r.action.shown) end end
+    for _, r in ipairs(f.list.rows) do if r.shown and r.data then assert(not r.strike.shown and not r.plus.shown and r.action.shown) end end
     f.tabItems.scripts.OnClick(f.tabItems)
     -- layout: + and - right of the price, never over it; long names cut before the count
-    local r = f.list.rows[1]
+    local r = f.list.rows[2]
     local valueRight = r.value.point[2] + r.value.w
     assert(valueRight <= r.w - 44, 'price ends before the pictograms: ' .. valueRight .. ' / ' .. r.w)
     assert(r.name.w + 28 <= r.count.point[2], 'name ends before the count')

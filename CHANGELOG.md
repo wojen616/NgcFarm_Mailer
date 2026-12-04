@@ -1,5 +1,22 @@
 # NgcFarm Mailer changelog
 
+## 1.3.0 — Item groups, settings from the header (2026-12-05)
+- **Groups by item class** on every item list: Items, Ignored / Selected (frame and page) and the
+  recipient's list under Recipients. Class and name come from the game (`C_Item.GetItemInfoInstant`
+  and `C_Item.GetItemClassInfo` in WoW Forever, the old globals as fallback); grouped by class id,
+  shown by its localized name; stable order (class id, "Other" last); the current sort inside each
+  group. No item data yet: "Other", the data is requested and the item moves to its class when it
+  arrives (no choice is reset). Empty groups are not shown.
+- **Collapsible headers**: arrow, class name, number of different items. A click folds / opens the
+  group; open by default; remembered per recipient profile and list type (`groups` in the account
+  settings), kept through bag, price and item-data refreshes. Folding is only the view: skips,
+  Selected / Ignored, Fill Mail, counts and Total stay as they are. Scroll range follows the rows.
+  Headers carry no item controls; row clicks, + / −, x / Restore and icons never fold a group.
+- **Logo and "NgcFarm Mailer"** at the top of the frame: one button opening NgcFarm's main window on
+  the Mailer settings (Recipients) for the profile picked at "To:"; soft highlight, tooltip "Open
+  Mailer settings". A drag there moves the mail window when it can be moved and never counts as a
+  click. The close button is unchanged.
+
 ## 1.2.0 — Skip for now, + / − on Items (2026-12-05)
 - **Temporary skip**: on Items, a click on an item's name or row skips that item id (every stack)
   for the current recipient profile. It stays listed, grey and struck through; a second click

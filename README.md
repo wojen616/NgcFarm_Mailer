@@ -32,6 +32,12 @@ sidebar under **Modules**; values need NgcFarm with `NgcFarmAPI.ItemValue` (API 
      Mail keep them. Closing the Mailer (the window at the mailbox, and the Mailer page if it is open)
      drops them all. Never saved, never added to Selected / Ignored.
    - Item count, stacks and Total count only what Fill Mail would really attach (skipped items not).
+   - **Groups**: Items, Ignored, Selected and the recipient's list in the settings are grouped by the
+     game's item class (its localized name; key = class id; order by class id, "Other" last; the
+     list's sort inside a group). Items without item data yet sit in "Other" until the data comes.
+     A header (arrow, class, number of different items) folds / opens its group; open by default,
+     remembered per recipient profile and list (account-wide). Only the view: skips, lists, Fill
+     Mail, counts and Total are not changed.
 5. **Fill Mail** prepares the mail for the picked profile: Send Mail tab, its recipient, stacks into
    the free attachment slots (most valuable first). It never sends: check the mail and press Send.
    - It keeps attachments already in the mail; it never touches gold or COD.
@@ -62,6 +68,9 @@ sidebar under **Modules**; values need NgcFarm with `NgcFarmAPI.ItemValue` (API 
    list. The item icon keeps its tooltip. **Ignored** (in the frame and on
    the settings page, same data) lists that profile's ignored items, also those not in your bags;
    **Restore** brings one back for that profile. Unrelated to NgcFarm's farm item exclusions.
+
+A click on the logo or "NgcFarm Mailer" at the top of the frame opens NgcFarm's main window on the
+Mailer settings, for the recipient picked at "To:" (a drag there is not a click).
 
 The module page has **Mailer** (Recipients, options), **Items** and **Ignored** (for the profile
 selected under Recipients), **History** (mail sent to your recipients from all characters, per day;
@@ -119,6 +128,6 @@ release/                         ready-to-install packages (NgcFarm_Mailer-<vers
 ## Development
 
 - Module API: see NgcFarm's `Core/Modules.lua` (`NgcFarmAPI.RegisterModule`, `DB`, `Open`, `UI`).
-- Tests (mocked WoW API): `tools/test_mailer.lua`, `tools/test_profiles.lua`, `tools/test_send_mode.lua`, `tools/test_temp_skip.lua`, run from the repository root with any Lua 5.3+ (e.g. Python `lupa`)
+- Tests (mocked WoW API): `tools/test_mailer.lua`, `tools/test_profiles.lua`, `tools/test_send_mode.lua`, `tools/test_temp_skip.lua`, `tools/test_groups.lua`, run from the repository root with any Lua 5.3+ (e.g. Python `lupa`)
 - Textures: `python tools/make_icon.py <NgcFarm>/curseforge/logo.png` (the NgcFarm logo with an envelope)
 - Release zip: `python tools/build_release.py` → `release/NgcFarm_Mailer-<version>.zip`
