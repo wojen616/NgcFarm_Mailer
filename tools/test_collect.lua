@@ -14,6 +14,7 @@ function F:Show() self.shown = true end
 function F:Hide() self.shown = false end
 function F:IsShown() return self.shown end
 function F:SetText(t) self.text = t end
+function F:SetWordWrap(v) self.wordWrap = v end
 function F:GetText() return self.text end
 function F:SetTexture(t) self.texture = t end
 function F:SetNormalTexture(t) self.normal = t end
@@ -680,6 +681,48 @@ check('send rules page: add a rule from a category and a recipient; keep; order;
     assert(M.SendRule(herb.id), 'first click asks')
     row.del.scripts.OnClick(row.del)
     assert(not M.SendRule(herb.id), 'second click deletes')
+end)
+
+check('bottom row: Gold only switch and label on one line, never overlapped; wraps whole when too narrow', function()
+    M.SetLocked(false); M.ResetPosition()
+    local function px(w) return w.point end
+    local function row()                                          -- left edge and right edge of each control
+        local all, alts, sw = f.collectAll, f.collectAlts, f.gold
+        return all.point[2], all.point[2] + all.w, alts.point[2], alts.point[2] + alts.w, sw.point[2], sw.point[2] + (sw.w or 38)
+    end
+    MailFrame:SetSize(338, 424); M.Layout()
+    assert(not f.goldWrapped and f.bottom.h == M.BOTTOM_H, 'default width: one row, panel unchanged')
+    local a0, a1, b0, b1, s0, s1 = row()
+    assert(a1 < b0 and b1 < s0, 'buttons and switch do not overlap')
+    local lp = px(f.goldLabel)
+    assert(lp[1] == 'LEFT' and lp[2] == f.gold and lp[3] == 'RIGHT' and lp[4] >= 4, 'label right of the switch with a gap')
+    assert(f.goldLabel.w >= 54, 'label wide enough for one line: ' .. tostring(f.goldLabel.w))
+    assert(s1 + lp[4] + f.goldLabel.w <= f.w - 4, 'label inside the frame')
+    assert(f.goldLabel.wordWrap == false, 'label never wraps')
+    -- a wider font (another UI font or a bigger size): measured by the client, so the label grows
+    f.goldLabel.GetUnboundedStringWidth = function() return 80 end
+    M.Layout()
+    assert(f.goldLabel.w >= 84 and f.goldWrapped, 'wider text: the whole switch moves to its own row')
+    assert(f.gold.point[3] < f.collectAll.point[3] - 25, 'the switch row is below the buttons')
+    assert(f.bottom.h > M.BOTTOM_H, 'the bottom panel grows')
+    assert(f.toLabel.point[3] < f.gold.point[3] - 20 and f.fill.point[3] < f.toLabel.point[3], 'To: and Fill Mail move down')
+    f.goldLabel.GetUnboundedStringWidth = nil
+    -- the narrowest mail window
+    MailFrame:SetSize(250, 424); M.Layout()
+    assert(f.goldWrapped, 'minimum width: own row')
+    a0, a1, b0, b1, s0, s1 = row()
+    assert(a0 >= 6 and b1 <= f.w - 6, 'buttons inside the frame at the minimum width')
+    assert(s0 >= 6 and s1 + f.goldLabel.w <= f.w, 'switch and label inside the frame')
+    assert(f.list.h > 0 and f.contentH > 0, 'content keeps room')
+    -- a Collect button text wider than its default width: the button grows (Stopping...)
+    local fs = CreateFrame('FontString'); f.collectAll.GetFontString = function() return fs end
+    fs.GetUnboundedStringWidth = function(self) return self.text == 'Stopping\226\128\166' and 84 or 50 end
+    MailFrame:SetSize(338, 424); M.Layout()
+    assert(f.collectAll.w >= 104, 'Collect All wide enough for Stopping...: ' .. f.collectAll.w)
+    f.collectAll.GetFontString = nil
+    M.SetGoldOnly(true); assert(M.GoldOnly(), 'the filter itself is unchanged'); M.SetGoldOnly(false)
+    MailFrame:SetSize(338, 424); M.Layout()
+    assert(f.bottom.h == M.BOTTOM_H)
 end)
 
 if failed > 0 then error(failed .. ' test(s) failed') end

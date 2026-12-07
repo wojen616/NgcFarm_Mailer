@@ -18,7 +18,7 @@ local _, ns = ...
 --  * values per item (NgcFarm prices), a history of what went to the recipients
 --  * Finances moved to the NgcFinances module (1.0.0): Mailer records no money. The Finances button
 --    (frame and page) opens NgcFinances when it is installed; without it the button is hidden.
-local Mailer = {VERSION = '1.4.0'}
+local Mailer = {VERSION = '1.4.1'}
 ns.Mailer = Mailer
 _G.NgcFarmMailer = Mailer
 
@@ -2247,9 +2247,10 @@ function Mailer.MailboxFrame()
     f.collectAlts:SetScript('OnEnter', function(self) Mailer.CollectTip(self, 'alts') end)
     f.collectAll:SetScript('OnLeave', hideTip); f.collectAlts:SetScript('OnLeave', hideTip)
     f.gold = goldToggle(b, 0, 0)
-    f.goldLabel = label(b, 'Gold only', 0, 0, 64, 12)
+    f.goldLabel = label(b, 'Gold only', 0, 0, 64, 12); try(f.goldLabel, 'SetWordWrap', false)
+    try(f.goldLabel, 'SetJustifyV', 'MIDDLE')
     f.goldSwitch = {f.gold, f.goldLabel}
-    f.toLabel = label(b, 'To:', 0, 0, 26, 13)
+    f.toLabel = label(b, 'To:', 0, 0, 26, 13); try(f.toLabel, 'SetWordWrap', false)
     f.profile = profileDropdown(b)
     f.fill = button(b, 'Fill Mail', 0, 0, 130, function()
         local _, msg = Mailer.Fill()
@@ -2276,28 +2277,73 @@ end
 -- Size and side: the mail window's size; to its right (past the tab) or, without room on the
 -- screen there, to its left. Clamped to the screen either way.
 -- Geometry has one owner: Mailer.Layout; nothing of it is saved.
+-- Text width as the client draws it (font, size and UI font replacements included); nil when
+-- the client cannot tell (then the fixed widths below are used).
+local SWITCH_ROW_H = 28
+local function measure(fs)
+    if not fs then return nil end
+    local v = tonumber((try(fs, 'GetUnboundedStringWidth'))) or tonumber((try(fs, 'GetStringWidth')))
+    if v and v > 0 then return math.ceil(v) end
+end
+-- Widths of the Collect buttons (wide enough for every text they show: Collect All, Stop,
+-- Stopping...) and of the Gold only switch and its label (one line, never cut).
+local function bottomWidths(f)
+    local function buttonW(b, base, texts)
+        local fs, w = try(b, 'GetFontString'), base
+        if fs then
+            local keep = try(fs, 'GetText')
+            for _, t in ipairs(texts) do
+                try(fs, 'SetText', t)
+                local m = measure(fs)
+                if m then w = math.max(w, m + 20) end
+            end
+            try(fs, 'SetText', keep)
+        end
+        return w
+    end
+    local allW = buttonW(f.collectAll, 90, {'Collect All', 'Stop', 'Stopping\226\128\166'})
+    local altsW = buttonW(f.collectAlts, 122, {'Collect from Alts'})
+    local tw = math.max(20, tonumber((try(f.gold, 'GetWidth'))) or 38)
+    local lw = (measure(f.goldLabel) or 54) + 4
+    return allW, altsW, tw, lw
+end
 -- The bottom panel at width w: Take All + Gold only and "To:" + dropdown as centred groups.
 local function layoutBottom(f, w)
     local b = f.bottom
     local bh = BOTTOM_H
     local y = 0
-    place(b, 'BOTTOMLEFT', f, 'BOTTOMLEFT', 0, 0); b:SetSize(w, bh)
+    place(b, 'BOTTOMLEFT', f, 'BOTTOMLEFT', 0, 0)
     try(f.status, 'SetWidth', w - 24); try(f.status, 'SetHeight', 28)
     place(f.total, 'TOPLEFT', 12, -34); try(f.total, 'SetWidth', w - 124)
     place(f.sort, 'TOPLEFT', w - 102, -32)
-    place(f.sep, 'TOPLEFT', 12, -52 - y); f.sep:SetSize(w - 24, 1)
-    -- Collect All | Collect from Alts | Gold only, one centred row
-    local allW, altsW = 90, 122
-    local group = allW + 4 + altsW + 8 + 24 + 52
-    local x = math.max(6, math.floor((w - group) / 2))
-    place(f.collectAll, 'TOPLEFT', x, -60 - y); f.collectAll:SetWidth(allW)
-    place(f.collectAlts, 'TOPLEFT', x + allW + 4, -60 - y); f.collectAlts:SetWidth(altsW)
-    place(f.gold, 'TOPLEFT', x + allW + altsW + 12, -62 - y)
-    place(f.goldLabel, 'TOPLEFT', x + allW + altsW + 38, -66 - y); try(f.goldLabel, 'SetWidth', 56)
-    local ddW = math.min(w - 54, 300)
-    x = math.floor((w - (30 + ddW)) / 2)
+    place(f.sep, 'TOPLEFT', 12, -52); f.sep:SetSize(w - 24, 1)
+    -- Collect All | Collect from Alts | [switch] Gold only: one centred row. Widths come from the
+    -- client's own text measure (fonts and UI scale differ); the switch and its label are one unit
+    -- that never shrinks: without room it moves, whole, to a row of its own below the buttons.
+    local allW, altsW, tw, lw = bottomWidths(f)
+    local GAP, SW_GAP, LBL_GAP = 4, 8, 6
+    local switchW = tw + LBL_GAP + lw
+    local buttons = allW + GAP + altsW
+    local wrap = buttons + SW_GAP + switchW > w - 12
+    local x = math.max(6, math.floor((w - (wrap and buttons or buttons + SW_GAP + switchW)) / 2))
+    place(f.collectAll, 'TOPLEFT', x, -60); f.collectAll:SetWidth(allW)
+    place(f.collectAlts, 'TOPLEFT', x + allW + GAP, -60); f.collectAlts:SetWidth(altsW)
+    local sx, sy = x + buttons + SW_GAP, -62
+    if wrap then
+        sx, sy = math.max(6, math.floor((w - switchW) / 2)), -90
+        y = SWITCH_ROW_H
+        bh = bh + y
+    end
+    f.goldWrapped = wrap
+    place(f.gold, 'TOPLEFT', sx, sy)
+    place(f.goldLabel, 'LEFT', f.gold, 'RIGHT', LBL_GAP, 0); try(f.goldLabel, 'SetWidth', lw)
+    b:SetSize(w, bh)
+    local toW = math.max(26, (measure(f.toLabel) or 0) + 4)
+    try(f.toLabel, 'SetWidth', toW)
+    local ddW = math.min(w - 28 - toW, 300)
+    x = math.floor((w - (toW + 4 + ddW)) / 2)
     place(f.toLabel, 'TOPLEFT', x, -99 - y)
-    place(f.profile, 'TOPLEFT', x + 30, -94 - y); f.profile:Fit(ddW)
+    place(f.profile, 'TOPLEFT', x + toW + 4, -94 - y); f.profile:Fit(ddW)
     place(f.fill, 'TOPLEFT', math.floor((w - 130) / 2), -122 - y)
     return bh
 end

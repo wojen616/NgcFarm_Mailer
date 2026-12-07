@@ -138,6 +138,7 @@ function Mailer.BuildInboxView(f)
     end)
     v.expiry:SetScript('OnLeave', hideTip)
     v.expiryLabel = label(v, 'Mark expiring', 0, 0, 100, 11); dimColor(v.expiryLabel)
+    try(v.expiryLabel, 'SetWordWrap', false)
     v.lines = {}
     try(v, 'EnableMouseWheel', true)
     v:SetScript('OnMouseWheel', function(self, delta) self.offset = math.max(0, self.offset - (delta or 0) * 2); Mailer.PaintInboxView(f) end)
@@ -148,14 +149,20 @@ function Mailer.LayoutInboxView(f)
     local v = f.inboxView
     if not v then return end
     local w, h = (f.contentW or 300) - 20, f.contentH or 180
-    place(v.expiry, 'TOPRIGHT', v, 'TOPRIGHT', -86, 2)
-    place(v.expiryLabel, 'TOPRIGHT', v, 'TOPRIGHT', 0, -3); try(v.expiryLabel, 'SetWidth', 84)
+    -- [switch] Mark expiring at the top right, one line, measured by the client; the first text
+    -- line ends before the switch.
+    local m = tonumber((try(v.expiryLabel, 'GetUnboundedStringWidth'))) or tonumber((try(v.expiryLabel, 'GetStringWidth')))
+    local lw = math.ceil((m and m > 0) and m or 72) + 4
+    local tw = tonumber((try(v.expiry, 'GetWidth'))) or 38
+    place(v.expiryLabel, 'TOPRIGHT', v, 'TOPRIGHT', 0, -3); try(v.expiryLabel, 'SetWidth', lw)
+    place(v.expiry, 'RIGHT', v.expiryLabel, 'LEFT', -6, 0)
+    local firstW = math.max(40, w - 4 - (lw + 6 + tw) - 8)
     local n = math.max(1, math.floor((h - 4) / INBOX_LINE))
     for i = 1, n do
         local l = v.lines[i]
         if not l then l = label(v, '', 2, 0, w - 4, 11); try(l, 'SetWordWrap', false); try(l, 'SetHeight', INBOX_LINE); v.lines[i] = l end
         place(l, 'TOPLEFT', v, 'TOPLEFT', 2, -2 - (i - 1) * INBOX_LINE)
-        try(l, 'SetWidth', i == 1 and (w - 110) or (w - 4))
+        try(l, 'SetWidth', i == 1 and firstW or (w - 4))
         l:Show()
     end
     for i = n + 1, #v.lines do v.lines[i]:Hide() end

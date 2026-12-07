@@ -1,5 +1,15 @@
 # NgcFarm Mailer changelog
 
+## 1.4.1 — Gold only switch layout (2026-12-07)
+- The **Gold only** switch no longer covers its label and the label no longer wraps or gets cut: the
+  label sits right of the switch with a gap, on one line, as wide as the client measures the text
+  (font and UI scale included). Without room in the Collect row (narrow mail window, wider font) the
+  switch moves, with its label, to a row of its own below the buttons; the bottom panel grows and
+  "To:" / Fill Mail move down. The Collect buttons grow when their text (Stopping…) needs it, and
+  "To:" is measured the same way. The **Mark expiring** switch on the Inbox tab is placed the same
+  way (label measured, the first text line ends before the switch). Presentation only: the filter
+  and its saved setting are unchanged.
+
 ## 1.4.0 — Collect All / from Alts, window memory, My characters, send rules (2026-12-07)
 - **Window per character**: open / closed, position and **Lock window** are remembered for each
   character (`windows[key]`) and restored at the next mailbox, after /reload and a new login. Only a
