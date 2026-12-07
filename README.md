@@ -18,8 +18,14 @@ sidebar under **Modules**; values need NgcFarm with `NgcFarmAPI.ItemValue` (API 
 2. At a mailbox, click the NgcFarm tab on the right edge of the mail window. The **Mailer frame**
    opens beside the mailbox, the same size as it (right, or left without room). It closes with the
    mailbox. Right-click the tab to open the Mailer page in NgcFarm.
+   **Per character** (1.4.0) it remembers whether you left it open, where you dragged it (drag the
+   logo / title) and **Lock window**; it comes back at the next mailbox, also after /reload or a new
+   login. Only a close you chose counts (the x, **Escape** — the first Escape closes the Mailer
+   window, the second the mailbox — or the NgcFarm tab); the mailbox closing or logging out does not.
+   **Reset position** (Mailer → Options) puts it back beside the mail window; after a resolution or
+   UI scale change it is kept on the screen.
 3. Frame layout: tabs **Items / Ignored (n)** or **Selected (n)** (and **Finances**, which opens the NgcFinances window when that module is installed), the tab's content, and a fixed panel at the
-   bottom: item and stack count, Total and Sort (Items), **Take All** with the **Gold only** switch,
+   bottom: item and stack count, Total and Sort (Items), **Collect All**, **Collect from Alts** and the **Gold only** switch,
    **To:** with the recipient profile ("Banker — Ada Bank"; the full text in the tooltip), **Fill Mail**.
    Each mailbox visit starts with the default profile; your pick stays while the mailbox is open,
    also when you hide the frame. Changing profiles in the settings does not change the pick.
@@ -52,10 +58,27 @@ sidebar under **Modules**; values need NgcFarm with `NgcFarmAPI.ItemValue` (API 
      before it is attached. Stacks already in the mail stay there. A send mode change stops it.
    - Subject `NgcFarm <dd.mm.yyyy>` unless you typed one. With stacks left, the next mail is filled
      right after you send (option, on by default), only for the same profile.
-6. **Take All** works on the logged-in character's mailbox, whatever profile is picked: items and
-   gold from mail with the `NgcFarm` subject; COD mail is never touched. With **Gold only** (one
-   setting for the account) it takes only the money, from every mail that has money; items stay in
-   the mailbox, COD is never paid. Take All and Fill Mail never run at the same time.
+6. **Collect All / Collect from Alts** (1.4.0, replaces Take All) work on the logged-in character's
+   mailbox, whatever profile is picked. Collect All takes items and gold from every mail that can be
+   collected; Collect from Alts only from mail whose sender is exactly one of **My characters**
+   (name and realm). With **Gold only** (one setting for the account) only the money; items stay.
+   Never: COD mail (it would be paid), GM mail (the game wants you to open it), deleting mail.
+   - The tooltips show what would be collected, e.g. "12 messages · 34 items · 18g": items are
+     **units** (stack sizes added up), the stacks are in the next line; COD / GM mail is not counted;
+     "Loading the mailbox…" while the inbox is not read yet (never a wrong zero).
+   - One queue: while either runs, Collect All is **Stop** and Collect from Alts waits; the status
+     line shows the mode and progress ("Collecting from alts: 3/12"). Stop sends no new request; the
+     one already on its way is waited for ("Stopping…", not clickable), then both buttons are back.
+   - One request at a time, confirmed by the mailbox itself (that money or that attachment is gone,
+     `C_Mail.IsCommandPending` idle); every step reads the inbox again (indexes move when mail is
+     emptied or arrives). Timers only re-check and give up after 3 lost tries.
+   - Full bags, a mailbox error or the mailbox closing end it with the reason; a unique item you
+     already carry or a refused take leaves that mail (skipped) and goes on.
+   - **Result** (Inbox tab, kept until the next run, also after closing the window / reload, per
+     character, and one chat line "Mailer: collected 125g 42s 10c, 47 items from 8 messages."):
+     gold and items the game confirmed (units and stacks; never your money balance), messages fully /
+     partly collected, skipped messages with reasons; interrupted runs say why.
+   Collecting and Fill Mail never run at the same time.
 7. **Send mode** (per profile, the buttons on top of the Ignored / Selected tab and under Recipients):
    *All except ignored* sends every mailable item except the Ignored ones; *Selected items only* sends
    only the items on the profile's Selected list (drag an item from the bags onto **+**, or type /
@@ -69,6 +92,22 @@ sidebar under **Modules**; values need NgcFarm with `NgcFarmAPI.ItemValue` (API 
    the settings page, same data) lists that profile's ignored items, also those not in your bags;
    **Restore** brings one back for that profile. Unrelated to NgcFarm's farm item exclusions.
 
+9. **Inbox** tab: what Collect All / Collect from Alts would take, the progress, the last result, and
+   **expiring mail** (less than 3 days: time left, sender, subject, deleted or returned then). With
+   **Mark expiring mail** on (default) those mails get an orange bar and their time left in the
+   game's inbox list. No popups.
+10. **My characters** (module page tab, account-wide): a character is added when you log in to it
+   with the addon enabled (and, once, the characters that sent mail with Mailer before); add others
+   by name, remove any. Identity = name + realm (WoW Forever: "First Surname"); Collect from Alts
+   never matches a first name alone or the same name on another realm. **Favorite recipients**: the
+   button next to "To:" in Send Mail lists them, then your characters; a click only fills in "To:".
+11. **Send rules** (module page tab): optional rules item / category (subcategory, e.g. Trade Goods:
+   Herb) → recipient, each with on / off and "Keep" (units of each item left in the bags; whole
+   stacks are mailed, so at least that many stay). The most specific rule wins (item, subcategory,
+   category), then the higher rule; a stack is in one package only. The **preview** shows each
+   package: recipient, items, units, stacks, mails, postage (estimate, 30c per item). **Prepare
+   mail** fills Send Mail for one package with Fill Mail's checks; you press Send for each mail.
+
 A click on the logo or "NgcFarm Mailer" at the top of the frame opens NgcFarm's main window on the
 Mailer settings, for the recipient picked at "To:" (a drag there is not a click).
 
@@ -77,16 +116,20 @@ selected under Recipients), **History** (mail sent to your recipients from all c
 a click on a day lists its mails; the red x deletes a day or a mail, both ask twice) and, with the
 NgcFinances module installed, a **Finances** button that opens its window.
 
-`/ngcmailer` prints who Mailer thinks is logged in and the character key it uses.
+`/ngcmailer` prints who Mailer thinks is logged in and the character key it uses; `/ngcmailer senders`
+lists the senders in the open mailbox as the game writes them and whether they are on My characters.
 
 Saved data (`NgcFarmDB.modules.mailer`, account-wide):
 `recipients = {version, profiles = {[id] = {id, name, character, realm, mode ('ignored' | 'selected'), ignored = {[itemID] = {name, link, icon}}, selected = {…}, origin}},
-order, default, nextId, migrated}`, `frameOpen`, `sort`, `refill`, `goldOnly`,
+order, default, nextId, migrated}`, `frameOpen` (1.3, read once), `windows["First-Surname"] = {open, x, y, locked, lastCollect}`,
+`characters = {list = {[id] = {name, realm, source, added, seen}}, favorites = {{name, realm}}, seeded}`,
+`sendRules = {list = {{id, enabled, kind, itemID | classID, subclassID, to = {name, realm}, keep}}, nextId}`,
+`expiryHighlight`, `sort`, `refill`, `goldOnly`,
 `history` (last 1000 mails to a recipient: time, from, to, profile, stacks, items, value, gold),
 `finance` only on accounts that used Mailer before 1.0.0, until NgcFinances imports it (it then removes
 it and leaves `financeMoved`). `chars["Name-Realm"] = {banker, ignored}` is the pre-0.9.0 per-character data,
 kept untouched after the migration. Never saved: bags, mail, the profile picked at the open mailbox,
-a running Fill Mail or Take All.
+a running Fill Mail or collection.
 
 ### Migration from 0.8 (per-character banker)
 
@@ -110,7 +153,7 @@ only for an exact match on one of your characters.
 
 ## Installation
 
-Copy `NgcFarm_Mailer.toc`, `Mailer.lua` and the `Media/` folder (`mailer.tga`, `mailer_logo.tga`)
+Copy `NgcFarm_Mailer.toc`, the Lua files (`Mailer.lua`, `Characters.lua`, `Collect.lua`, `Rules.lua`, `Panels.lua`) and the `Media/` folder (`mailer.tga`, `mailer_logo.tga`)
 into `World of Warcraft/_forever_/Interface/AddOns/NgcFarm_Mailer/` (a release zip contains the
 folder), next to `NgcFarm`, and restart the game. Updating from 0.5.1 or older: the old
 `mailer.tga` and `mailer_logo.tga` next to the TOC can be deleted. Updating from 0.9.x or older:
@@ -120,6 +163,10 @@ folder), next to `NgcFarm`, and restart the game. Updating from 0.5.1 or older: 
 
 ```
 NgcFarm_Mailer.toc, Mailer.lua   the module: data, mailbox frame, module page
+Characters.lua                   My characters, favorite recipients
+Collect.lua                      Collect All / from Alts (one queue, Stop), summaries, expiring mail
+Rules.lua                        send rules and the package plan
+Panels.lua                       Inbox tab, inbox marks, favorites button, My characters / Send rules pages
 Media/                           textures: mailer.tga (icon), mailer_logo.tga (frame header)
 tools/                           tests, texture maker, release builder (not shipped)
 release/                         ready-to-install packages (NgcFarm_Mailer-<version>.zip)
@@ -128,6 +175,6 @@ release/                         ready-to-install packages (NgcFarm_Mailer-<vers
 ## Development
 
 - Module API: see NgcFarm's `Core/Modules.lua` (`NgcFarmAPI.RegisterModule`, `DB`, `Open`, `UI`).
-- Tests (mocked WoW API): `tools/test_mailer.lua`, `tools/test_profiles.lua`, `tools/test_send_mode.lua`, `tools/test_temp_skip.lua`, `tools/test_groups.lua`, run from the repository root with any Lua 5.3+ (e.g. Python `lupa`)
+- Tests (mocked WoW API): `tools/test_mailer.lua`, `tools/test_profiles.lua`, `tools/test_send_mode.lua`, `tools/test_temp_skip.lua`, `tools/test_groups.lua`, `tools/test_collect.lua`, run from the repository root with any Lua 5.3+ (e.g. Python `lupa`)
 - Textures: `python tools/make_icon.py <NgcFarm>/curseforge/logo.png` (the NgcFarm logo with an envelope)
 - Release zip: `python tools/build_release.py` → `release/NgcFarm_Mailer-<version>.zip`

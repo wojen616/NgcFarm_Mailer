@@ -170,7 +170,7 @@ db.mailer = legacy()
 local ns, M
 local function loadAddon()                                  -- the files of the TOC, in order (also: /reload)
     ns = {}
-    for _, file in ipairs({'Mailer.lua'}) do assert(loadfile(file))('NgcFarm_Mailer', ns) end
+    for _, file in ipairs({'Mailer.lua', 'Characters.lua', 'Collect.lua', 'Rules.lua', 'Panels.lua'}) do assert(loadfile(file))('NgcFarm_Mailer', ns) end
     M = ns.Mailer
 end
 loadAddon()
@@ -405,13 +405,19 @@ check('logo and title open the Mailer settings for the picked profile; tooltip; 
     head.scripts.OnMouseDown(head); head.scripts.OnClick(head)
     assert(opened == 'mailer' and page.view == 'main' and page.profileId == 'p2' and page.main.shown, 'settings of Tailor')
     assert(M.frame:IsShown(), 'the Mailer window stays open')
-    -- a drag (the mail window moves when it can) never opens the settings
+    -- a drag never opens the settings: unlocked (1.4.0) the Mailer window moves, locked the mail window when it can
     opened = nil
-    local moved = false
+    local moved, own = false, false
+    f.StartMoving = function() own = true end
+    head.scripts.OnMouseDown(head); head.scripts.OnDragStart(head); head.scripts.OnDragStop(head); head.scripts.OnClick(head)
+    assert(opened == nil and own, 'unlocked drag: the Mailer window moves, no settings')
+    f.StartMoving = nil
+    M.SetLocked(true)
     MailFrame.IsMovable = function() return true end
     MailFrame.StartMoving = function() moved = true end
     head.scripts.OnMouseDown(head); head.scripts.OnDragStart(head); head.scripts.OnDragStop(head); head.scripts.OnClick(head)
     assert(opened == nil and moved, 'drag: no settings')
+    M.SetLocked(false)
     local cx = 0
     GetCursorPosition = function() return cx, 0 end
     head.scripts.OnMouseDown(head); cx = 30; head.scripts.OnClick(head)

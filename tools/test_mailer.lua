@@ -150,7 +150,7 @@ NgcFarmAPI.DB('mailer').ignored = {[1234] = {name = 'Old Ignored'}}
 
 local ns = {}
 local function loadAddon(n)                                  -- the files of the TOC, in order
-    for _, file in ipairs({'Mailer.lua'}) do assert(loadfile(file))('NgcFarm_Mailer', n) end
+    for _, file in ipairs({'Mailer.lua', 'Characters.lua', 'Collect.lua', 'Rules.lua', 'Panels.lua'}) do assert(loadfile(file))('NgcFarm_Mailer', n) end
 end
 loadAddon(ns)
 local M = ns.Mailer
@@ -574,7 +574,7 @@ check('module page Items: the bag list away from the mailbox, with values and th
     event('MAIL_SHOW')
 end)
 
-check('Take All: items and gold from NgcFarm mail only, never COD; one take per confirmation', function()
+check('Collect All (1.4.0): items and gold from every mail, never COD; button turns into Stop; one take per confirmation', function()
     inbox = {
         {sender = 'Alt', subject = 'NgcFarm 25.11.2026', items = {[1] = 2589, [2] = 4306}},
         {sender = 'Guildie', subject = 'Hello', money = 500, items = {[1] = 2318}},
@@ -583,38 +583,43 @@ check('Take All: items and gold from NgcFarm mail only, never COD; one take per 
     }
     freeSlots = 20
     local f = M.frame
+    M.SetView('items')
     M.RefreshFrame()
-    assert(f.take.enabledFlag == true and f.take.text == 'Take All (2)', tostring(f.take.text))
-    f.take.scripts.OnClick(f.take)
-    assert(M.Taking() and f.take.text == 'Taking…' and f.fill.enabledFlag == false)
-    for _ = 1, 20 do if not M.Taking() then break end; event('MAIL_INBOX_UPDATE') end
-    assert(not M.Taking())
-    assert(#inbox == 2 and inbox[1].subject == 'Hello' and inbox[2].cod == 100, 'other mail and COD mail untouched')
-    assert(M.message:find('Took 3 stacks and 1500c from NgcFarm mail.', 1, true), M.message)
+    assert(f.take == f.collectAll and f.collectAll.enabledFlag == true and f.collectAll.text == 'Collect All', tostring(f.collectAll.text))
+    f.collectAll.scripts.OnClick(f.collectAll)
+    assert(M.Collecting() and f.collectAll.text == 'Stop' and f.collectAll.enabledFlag == true and f.fill.enabledFlag == false)
+    assert(f.collectAlts.enabledFlag == false and f.status.text:find('Collecting all mail: 0/3', 1, true), f.status.text)
+    for _ = 1, 20 do if not M.Collecting() then break end; event('MAIL_INBOX_UPDATE') end
+    assert(not M.Collecting())
+    assert(#inbox == 1 and inbox[1].cod == 100, 'COD mail untouched')
+    assert(M.message == 'Collect All: 20s 0c, 4 items.', M.message)
+    local res = M.LastCollect()
+    assert(res.full == 3 and res.partial == 0 and res.units == 4 and res.stacks == 4 and res.gold == 2000 and res.skipped.cod == 1)
     M.RefreshFrame()
-    assert(f.take.enabledFlag == false and f.take.text == 'Take All')
-    local ok, msg = M.TakeAll(); assert(ok and msg:find('No NgcFarm mail', 1, true))
+    assert(f.collectAll.enabledFlag == false and f.collectAll.text == 'Collect All')
+    local ok, msg = M.TakeAll(); assert(ok and msg:find('No mail to collect', 1, true) and msg:find('1 COD message', 1, true), msg)
 end)
 
-check('Take All stops on full bags, a closed mailbox, or no answer', function()
+check('Collect All stops on full bags, a closed mailbox, or no answer', function()
     inbox = {{subject = 'NgcFarm 25.11.2026', items = {[1] = 2589, [2] = 4306}}}
     freeSlots = 1
     M.TakeAll()
-    for _ = 1, 10 do if not M.Taking() then break end; event('BAG_UPDATE') end
-    assert(M.message:find('Took 1 stack', 1, true) and M.message:find('bags are full', 1, true) and M.message:find('1 NgcFarm mail left', 1, true), M.message)
+    for _ = 1, 10 do if not M.Collecting() then break end; event('BAG_UPDATE') end
+    assert(M.message:find('1 item', 1, true) and M.message:find('bags are full', 1, true), M.message)
+    assert(M.LastCollect().partial == 1 and M.LastCollect().reason == 'full')
     freeSlots = 20
     M.TakeAll()
-    assert(M.Taking())
+    assert(M.Collecting())
     event('MAIL_CLOSED')
-    assert(not M.Taking() and M.message:find('mailbox was closed', 1, true))
-    event('MAIL_SHOW')
+    assert(not M.Collecting() and M.message:find('mailbox was closed', 1, true))
+    event('MAIL_SHOW'); event('MAIL_INBOX_UPDATE')
     local timers = {}
     C_Timer = {After = function(_, fn) timers[#timers + 1] = fn end}
     takeWorks = false
     inbox = {{subject = 'NgcFarm 25.11.2026', items = {[1] = 2589}}}
     M.TakeAll()
-    for _ = 1, 200 do local fn = table.remove(timers, 1); if not fn then break end; fn() end
-    assert(not M.Taking() and M.message:find('did not answer', 1, true), M.message)
+    for _ = 1, 400 do local fn = table.remove(timers, 1); if not fn then break end; fn() end
+    assert(not M.Collecting() and M.message:find('did not answer', 1, true), M.message)
     -- no events at all: the short re-check moves on as soon as the inbox shows the take
     takeWorks = true
     inbox = {{subject = 'NgcFarm 25.11.2026', money = 300, items = {[1] = 2589, [2] = 4306}}}
@@ -622,8 +627,8 @@ check('Take All stops on full bags, a closed mailbox, or no answer', function()
     M.TakeAll()
     local rounds = 0
     for _ = 1, 50 do local fn = table.remove(timers, 1); if not fn then break end; rounds = rounds + 1; fn() end
-    assert(not M.Taking() and #inbox == 0 and rounds <= 8, 'fast without events: ' .. rounds)
-    assert(M.message:find('Took 2 stacks and 300c', 1, true), M.message)
+    assert(not M.Collecting() and #inbox == 0 and rounds <= 8, 'fast without events: ' .. rounds)
+    assert(M.message == 'Collect All: 3s 0c, 2 items.', M.message)
     takeWorks, C_Timer, inbox = true, nil, {}
     M.RefreshFrame()
 end)
@@ -637,6 +642,7 @@ local function countingTakes()
     return function() TakeInboxMoney, TakeInboxItem = tm, ti end
 end
 local function runTake()
+    event('MAIL_INBOX_UPDATE')
     local ok, msg = M.TakeAll()
     for _ = 1, 60 do if not M.Taking() then break end; event('MAIL_INBOX_UPDATE') end
     assert(not M.Taking(), 'take finished')
@@ -653,13 +659,13 @@ local function mixed()
     }
 end
 
-check('Gold only: off by default; standard Take All unchanged (NgcFarm mail, items and gold)', function()
+check('Gold only: off by default; Collect All takes items and gold from every mail but COD', function()
     assert(M.GoldOnly() == false and db.mailer.goldOnly == nil)
     inbox = mixed(); freeSlots = 40
-    assert(M.InboxCount() == 2, M.InboxCount())
+    assert(M.InboxCount() == 5, M.InboxCount())
     runTake()
-    assert(#inbox == 4 and inbox[1].money == 900 and inbox[2].sender == 'Guildie' and inbox[3].cod == 100, 'only NgcFarm mail taken')
-    assert(M.message:find('Took 2 stacks and 1500c from NgcFarm mail.', 1, true), M.message)
+    assert(#inbox == 1 and inbox[1].cod == 100, 'everything but COD taken')
+    assert(M.message == 'Collect All: 29s 0c, 5 items.', M.message)
 end)
 
 check('Gold only: money from every mail with money; items, item-only mail and COD stay; never takes an item', function()
@@ -669,7 +675,7 @@ check('Gold only: money from every mail with money; items, item-only mail and CO
     assert(M.InboxCount() == 3, 'money only, money + items, NgcFarm with money: ' .. M.InboxCount())
     local f = M.frame
     M.RefreshFrame()
-    assert(f.take.text == 'Take All (3)' and M.GoldSummary() == '3 mails, 2900c', M.GoldSummary())
+    assert(f.take.text == 'Collect All' and M.GoldSummary() == '3 messages · 29s 0c', M.GoldSummary())
     runTake()
     restore()
     assert(itemTakes == 0 and moneyTakes == 3, ('money %d, items %d'):format(moneyTakes, itemTakes))
@@ -681,20 +687,22 @@ check('Gold only: money from every mail with money; items, item-only mail and CO
     assert(bySender.Alt2.money == 0 and bySender.Alt2.items[1] == 4306)
     assert(bySender.Alt.items[1] == 765 and bySender['Horde Auction House'].items[1] == 4306, 'item-only mail untouched')
     assert(bySender.Scammer.cod == 100 and bySender.Scammer.items[1] == 2589, 'COD untouched')
-    assert(M.message:find('Took 2900c from mail. Items stay in the mailbox.', 1, true), M.message)
+    assert(M.message == 'Collect All: 29s 0c.', M.message)
+    local lines = table.concat(M.CollectLines(M.LastCollect()), '|')
+    assert(lines:find('Items stay in the mailbox (Gold only).', 1, true) and not lines:find('Skipped', 1, true), lines)
     M.RefreshFrame()
-    assert(M.GoldSummary() == 'No mail with money.' and f.take.enabledFlag == false)
+    assert(M.GoldSummary() == 'Nothing to collect.' and f.take.enabledFlag == false)
     local ok, msg = M.TakeAll()
-    assert(ok and msg == 'No mail with money to take.')
+    assert(ok and msg:find('No mail to collect.', 1, true), msg)
     M.SetGoldOnly(false)
-    assert(M.GoldSummary() == '' and M.InboxCount() == 2, 'standard mode: the two NgcFarm mails, items left in them')
+    assert(M.GoldSummary() == '' and M.InboxCount() == 4, 'standard mode: the four mails with items')
 end)
 
 check('Gold only: full bags do not stop it (money needs no bag space)', function()
     inbox = mixed(); freeSlots = 0
     M.SetGoldOnly(true)
     runTake()
-    assert(not M.message:find('bags are full', 1, true) and M.message:find('Took 2900c', 1, true), M.message)
+    assert(not M.message:find('bags are full', 1, true) and M.message == 'Collect All: 29s 0c.', M.message)
     freeSlots = 20
     M.SetGoldOnly(false)
 end)
@@ -768,6 +776,7 @@ check('Gold only: locked while Take All runs; mailbox frame and module page shar
 end)
 
 check('scroll: the mouse wheel moves through a long list', function()
+    M.SetView('items')
     for i = 1, 40 do bags[3][i] = {id = 10000 + i, n = 1}; names[10000 + i] = ('Item %02d'):format(i); cached[10000 + i] = true end
     local f = M.frame
     M.RefreshFrame()

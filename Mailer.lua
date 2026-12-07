@@ -11,12 +11,14 @@ local _, ns = ...
 --  * the logo / title of the frame open the Mailer settings in NgcFarm's main window
 --  * Fill Mail: Send Mail tab, the profile's recipient, stacks attached one at a time; it never sends
 --  * Ignored: its own tab here and on the module page (same data); Restore brings an item back
---  * after you send a Mailer mail, the next one is filled (option); Take All on this character's
---    mailbox (NgcFarm mail; with Gold only just the money, from any mail, items stay in the mailbox)
+--  * after you send a Mailer mail, the next one is filled (option); Collect All / Collect from Alts on
+--    this character's mailbox (Collect.lua; with Gold only just the money), Stop while it runs
+--  * the window per character (open, position, lock), My characters + favorites (Characters.lua),
+--    the Inbox tab and expiring mail (Panels.lua), send rules (Rules.lua) - 1.4.0
 --  * values per item (NgcFarm prices), a history of what went to the recipients
 --  * Finances moved to the NgcFinances module (1.0.0): Mailer records no money. The Finances button
 --    (frame and page) opens NgcFinances when it is installed; without it the button is hidden.
-local Mailer = {VERSION = '1.3.0'}
+local Mailer = {VERSION = '1.4.0'}
 ns.Mailer = Mailer
 _G.NgcFarmMailer = Mailer
 
@@ -931,7 +933,8 @@ end
 -- clicked twice. A short pause between stacks lets the client update its locks. Closing the
 -- mailbox stops it. It never sends.
 ---------------------------------------------------------------------------------------------
-local fill, take                         -- the running Fill Mail / Take All, if any
+local fill                               -- the running Fill Mail, if any
+local function collecting() return Mailer.Collecting ~= nil and Mailer.Collecting() end
 local STEP_DELAY = .05                     -- seconds between two attachments / takes
 local function freeAttachSlot(used)
     for i = 1, ATTACHMENTS_MAX_SEND or 12 do
@@ -1038,7 +1041,7 @@ local fillToken = 0
 local function setFill(s) fill = s; Mailer._fill = s end
 function Mailer.Fill()
     if fill then return false, 'Fill Mail is still attaching items.' end
-    if take then return false, 'Take All is still running.' end
+    if collecting() then return false, 'Collecting mail is still running.' end
     local p = Mailer.ActiveProfile()
     local ok, why = Mailer.CanMail(p)
     if not ok then return false, why end
@@ -1073,10 +1076,59 @@ function Mailer.Fill()
     return true, nil, 'started'          -- progress and result go to the status line
 end
 
+-- Send rules (1.4.0): the same Fill Mail for one package of the preview, to its recipient. Started by
+-- the player's click (the explicit approval); it never sends: each mail goes when you press Send,
+-- and the next mail of the package is filled after a send (option "Fill the next mail").
+function Mailer.FillPackage(toId)
+    if fill then return false, 'Fill Mail is still attaching items.' end
+    if collecting() then return false, 'Collecting mail is still running.' end
+    if not Mailer.mailboxOpen then return false, 'Open a mailbox first.' end
+    local pkg = Mailer.SendPackage and Mailer.SendPackage(toId)
+    if not pkg then return false, 'Nothing to send to this character now.' end
+    if pkg.blocked then return false, pkg.blocked end
+    if cursorBusy() then return false, 'Put down the item on your cursor first.' end
+    if not (SendMailFrame and try(SendMailFrame, 'IsShown')) then
+        if type(MailFrameTab_OnClick) == 'function' then MailFrameTab_OnClick(nil, 2)
+        elseif MailFrameTab2 then try(MailFrameTab2, 'Click') end
+    end
+    local recipient = pkg.address
+    local box = SendMailNameEditBox
+    local to = trim(box and box:GetText())
+    if to ~= '' and not Mailer.SameCharacter(to, recipient) then
+        return false, ('This mail is for %s, not %s. Send it or clear the recipient first.'):format(to, recipient)
+    end
+    if draftCOD() then return false, 'This mail has COD set. Send it or clear COD first.' end
+    if draftMoney() > 0 then return false, 'This mail has gold in it. Send it or clear the gold first.' end
+    if to == '' and box then box:SetText(recipient) end
+    local free = freeAttachCount()
+    if free == 0 then return true, 'The mail is full.' .. valueText() .. ' Send it, then prepare the next one.', 0 end
+    if #pkg.stacks == 0 then return true, 'Nothing to attach.', 0 end
+    Mailer.SetSubject()
+    fillToken = fillToken + 1
+    setFill({queue = pkg.stacks, banker = recipient, recipient = recipient, package = toId, token = fillToken,
+        added = 0, failed = 0, free = free, total = math.min(free, #pkg.stacks), used = {}, done = {}})
+    if Mailer.CloseMenu then Mailer.CloseMenu() end
+    Mailer.message = ('Attaching 0/%d…'):format(fill.total)
+    Mailer.RefreshAll()
+    Mailer.Step(fillToken)
+    return true, nil, 'started'
+end
+
 -- The lists or skips of the profile Fill Mail works for changed: the stacks still waiting are
 -- taken again from a new scan (in list order; slots already in the mail are locked, so never twice).
 function Mailer.RequeueFill(profileId)
     local s = fill
+    if s and s.package then                          -- send rules: the package as the rules make it now
+        if profileId then return false end
+        local pkg = Mailer.SendPackage and Mailer.SendPackage(s.package)
+        local keep = {}
+        for _, q in ipairs(pkg and not pkg.blocked and pkg.stacks or {}) do
+            if not s.done[q.bag .. ':' .. q.slot] then keep[#keep + 1] = q end
+        end
+        s.queue = keep
+        s.total = s.added + math.min(math.max(0, s.free - s.added), #keep)
+        return true
+    end
     if not s or (profileId and s.profileId ~= profileId) or not Mailer.Profile(s.profileId) then return false end
     local _, stacks = Mailer.Scan(s.profileId)
     local keep = {}
@@ -1087,6 +1139,7 @@ function Mailer.RequeueFill(profileId)
 end
 -- May this stack go now? The live rules and skips of the profile (never a copy of older ones).
 local function stillWanted(s, q)
+    if s.package then return true end                 -- slot checked below (same item, same stack size)
     local p = Mailer.Profile(s.profileId)
     return p ~= nil and p.mode == s.mode and allowed(p, q.id) and not Mailer.Skipped(q.id, s.profileId)
 end
@@ -1110,6 +1163,7 @@ function Mailer.FinishFill(reason)
     local left = #s.queue
     Mailer.refillPending = not reason and left > 0 and s.added > 0
     Mailer.refillProfile = s.profileId
+    Mailer.refillPackage = s.package
     if not reason and left > 0 then
         msg = msg .. (Mailer.RefillOn() and (' %d more go in the next mail after you send this one.'):format(left)
             or (' %d more: send, then Fill Mail again.'):format(left))
@@ -1124,8 +1178,10 @@ function Mailer.Step(token)
     if not s or (token ~= nil and s.token ~= token) then return end
     if not Mailer.mailboxOpen then return Mailer.FinishFill('closed') end
     if cursorBusy() then return Mailer.FinishFill('cursor') end
-    if Mailer.activeId ~= s.profileId or not Mailer.Profile(s.profileId) then return Mailer.FinishFill('profile') end
-    if Mailer.Profile(s.profileId).mode ~= s.mode then return Mailer.FinishFill('rules') end
+    if not s.package then
+        if Mailer.activeId ~= s.profileId or not Mailer.Profile(s.profileId) then return Mailer.FinishFill('profile') end
+        if Mailer.Profile(s.profileId).mode ~= s.mode then return Mailer.FinishFill('rules') end
+    end
     local to = trim(SendMailNameEditBox and SendMailNameEditBox:GetText())
     if to ~= '' and not Mailer.SameCharacter(to, s.recipient) then return Mailer.FinishFill('recipient') end
     local function nextStep() Mailer.Step(s.token) end
@@ -1137,7 +1193,7 @@ function Mailer.Step(token)
         -- The bags, lists or skips may have changed since the scan: only the same, free, mailable
         -- item, still allowed by the live rules and not skipped now.
         if it and it.itemID == q.id and not it.locked and not s.done[q.bag .. ':' .. q.slot] and stillWanted(s, q)
-            and mailable(q.bag, q.slot, it) then
+            and (not s.package or (it.count or 1) == q.count) and mailable(q.bag, q.slot, it) then
             pickup(q.bag, q.slot)
             if cursorBusy() then
                 if ClickSendMailItemButton then ClickSendMailItemButton(slot) end
@@ -1156,49 +1212,6 @@ function Mailer.Step(token)
     end
 end
 
----------------------------------------------------------------------------------------------
--- Take All (on the banker): items and gold from mail whose subject starts with "NgcFarm", one
--- take at a time, each confirmed by the inbox / bag / money events. COD mail is never touched.
--- Gold only (option, off by default, account-wide NgcFarmDB.modules.mailer.goldOnly): only the
--- money, from any mail that has money (not only NgcFarm mail), with TakeInboxMoney; items stay in
--- the mailbox and mails without money are skipped.
----------------------------------------------------------------------------------------------
-function Mailer.GoldOnly() return moduleDB().goldOnly == true end
-function Mailer.SetGoldOnly(on)
-    if take then return false, 'Take All is running: Gold only changes when it is done.' end
-    moduleDB().goldOnly = on and true or false
-    Mailer.RefreshAll()
-    return true
-end
-
-local function isNgcSubject(s) return type(s) == 'string' and s:find('^NgcFarm') ~= nil end
-local function header(i)
-    local _, _, sender, subject, m, cod, _, count = GetInboxHeaderInfo(i)
-    return sender, subject, tonumber(m) or 0, tonumber(cod) or 0, tonumber(count) or 0
-end
--- Mail i as Take All sees it (goldOnly: the mode of the run): in scope with something to take,
--- and the gold / attachments Take All may take from it (attachments: 0 in Gold only).
-local function takeableAt(i, goldOnly)
-    local _, subject, m, cod, count = header(i)
-    if cod > 0 then return false, 0, 0 end
-    if goldOnly then return m > 0, m, 0 end
-    return isNgcSubject(subject) and (m > 0 or count > 0), m, count
-end
--- Mails in scope with something to take, and the gold / attachments in them.
-local function inboxTotals(goldOnly)
-    if not (GetInboxNumItems and GetInboxHeaderInfo) then return 0, 0, 0 end
-    if goldOnly == nil then goldOnly = Mailer.GoldOnly() end
-    local mails, gold, items = 0, 0, 0
-    for i = 1, GetInboxNumItems() or 0 do
-        local ok, m, count = takeableAt(i, goldOnly)
-        if ok then mails, gold, items = mails + 1, gold + m, items + count end
-    end
-    return mails, gold, items
-end
-function Mailer.InboxCount() return (inboxTotals()) end
-function Mailer.Taking() return take ~= nil end
-local function scopeName(goldOnly) return goldOnly and 'mail' or 'NgcFarm mail' end
-
 -- Free slots in general bags (profession bags only take their own kind of goods).
 local function freeBagSlots()
     local free = C_Container and C_Container.GetContainerNumFreeSlots or GetContainerNumFreeSlots
@@ -1211,102 +1224,6 @@ local function freeBagSlots()
     return n
 end
 
-function Mailer.TakeAll()
-    if take then return false, 'Take All is still running.' end
-    if fill then return false, 'Fill Mail is still attaching items.' end
-    if not Mailer.mailboxOpen then return false, 'Open a mailbox first.' end
-    if cursorBusy() then return false, 'Put down the item on your cursor first.' end
-    local goldOnly = Mailer.GoldOnly()        -- fixed for the whole run (the switch is locked)
-    if inboxTotals(goldOnly) == 0 then
-        return true, goldOnly and 'No mail with money to take.' or 'No NgcFarm mail with items or gold.'
-    end
-    take = {items = 0, gold = 0, tries = 0, token = 0, goldOnly = goldOnly}
-    Mailer.message = goldOnly and 'Taking the money from your mail…' or 'Taking NgcFarm mail…'
-    Mailer.RefreshAll()                       -- locks the Gold only switch
-    Mailer.TakeStep()
-    return true, nil, 'started'
-end
-
-function Mailer.FinishTake(reason)
-    local t = take
-    if not t then return end
-    take = nil
-    local scope = scopeName(t.goldOnly)
-    local got = {}
-    if t.items > 0 then got[#got + 1] = plural(t.items, 'stack') end
-    if t.gold > 0 then got[#got + 1] = money(t.gold) end
-    local msg = #got > 0 and ('Took %s from %s.'):format(table.concat(got, ' and '), scope) or 'Nothing taken.'
-    if reason == 'closed' then msg = 'Take All stopped: the mailbox was closed. ' .. msg
-    elseif reason == 'full' then msg = msg .. ' Your bags are full.'
-    elseif reason == 'stuck' then msg = msg .. ' The mailbox did not answer; try again.' end
-    if t.goldOnly and t.gold > 0 then msg = msg .. ' Items stay in the mailbox.' end
-    local left = inboxTotals(t.goldOnly)
-    if reason ~= 'closed' and left > 0 then
-        msg = msg .. (' %s left.'):format(t.goldOnly and ('%d mail%s with money'):format(left, left == 1 and '' or 's')
-            or plural(left, 'NgcFarm mail'))
-    end
-    say(msg)
-    Mailer.Refresh()                          -- unlocks the switch on the module page too
-end
-
-function Mailer.TakeStep()
-    local t = take
-    if not t then return end
-    t.wait = nil
-    if not Mailer.mailboxOpen then return Mailer.FinishTake('closed') end
-    if t.tries >= 3 then return Mailer.FinishTake('stuck') end
-    -- Every step looks at the inbox afresh: indexes move when a mail is emptied or new mail comes
-    -- in, so the mail (COD, money, subject) is checked again right before each take. From the last
-    -- mail down: an emptied mail disappears without moving the ones before it.
-    for i = GetInboxNumItems() or 0, 1, -1 do
-        local ok, m = takeableAt(i, t.goldOnly)
-        if ok then
-            local _, gold, items = inboxTotals(t.goldOnly)
-            local function arm()
-                t.token = t.token + 1
-                local token, waited = t.token, 0
-                t.wait = {gold = gold, items = items}
-                -- Events usually confirm first; a short re-check covers events that come before the
-                -- inbox is updated. Only past ATTACH_TIMEOUT does it count as no answer.
-                local function check()
-                    if take ~= t or not t.wait or t.token ~= token then return end
-                    waited = waited + TAKE_CHECK
-                    if not Mailer.TakeConfirm(waited >= ATTACH_TIMEOUT) then after(TAKE_CHECK, check) end
-                end
-                after(TAKE_CHECK, check)
-            end
-            if m > 0 then arm(); TakeInboxMoney(i); return end    -- the money only, never AutoLootMailItem
-            if t.goldOnly then break end                           -- (not reached: no money = not in scope)
-            if freeBagSlots() == 0 then return Mailer.FinishTake('full') end
-            for a = 1, ATTACHMENTS_MAX_RECEIVE or 16 do
-                if GetInboxItem(i, a) then arm(); TakeInboxItem(i, a); return end
-            end
-        end
-    end
-    Mailer.FinishTake()
-end
-
--- Called on inbox / bag / money events (and once on timeout): the next take once the inbox
--- holds less gold or fewer attachments than before.
-function Mailer.TakeConfirm(timeout)
-    local t = take
-    if not (t and t.wait) then return true end
-    local _, gold, items = inboxTotals(t.goldOnly)
-    if gold < t.wait.gold or items < t.wait.items then
-        t.gold = t.gold + math.max(0, t.wait.gold - gold)
-        t.items = t.items + math.max(0, t.wait.items - items)
-        t.tries = 0
-        t.wait = nil
-        if not after(STEP_DELAY, Mailer.TakeStep) then Mailer.TakeStep() end
-        return true
-    elseif timeout then
-        t.tries = t.tries + 1
-        t.wait = nil
-        Mailer.TakeStep()
-        return true
-    end
-    return false
-end
 
 ---------------------------------------------------------------------------------------------
 -- History: every mail sent to the recipient of a profile (all characters, account-wide), newest
@@ -1818,7 +1735,7 @@ local function goldTooltip(self)
     if not GameTooltip then return end
     GameTooltip:SetOwner(self, 'ANCHOR_RIGHT'); GameTooltip:SetText('Gold only')
     GameTooltip:AddLine(GOLD_TIP, 1, 1, 1, true)
-    if take then GameTooltip:AddLine('Locked while Take All runs.', 1, .35, .35, true) end
+    if collecting() then GameTooltip:AddLine('Locked while collecting runs.', 1, .35, .35, true) end
     GameTooltip:Show()
 end
 local function goldToggle(parent, x, y)
@@ -1841,18 +1758,57 @@ local function paintGold(list)
     for _, c in ipairs(list) do
         if c.isGoldToggle then
             c:SetChecked(Mailer.GoldOnly()); try(c, 'Paint')
-            setEnabled(c, not take)
+            setEnabled(c, not collecting())
         end
-        try(c, 'SetAlpha', take and .45 or 1)
+        try(c, 'SetAlpha', collecting() and .45 or 1)
     end
 end
 local function goldSummary()
     if not Mailer.GoldOnly() then return '' end
-    local n, gold = inboxTotals(true)
-    if n == 0 then return 'No mail with money.' end
-    return ('%d mail%s, %s'):format(n, n == 1 and '' or 's', money(gold))
+    return Mailer.SummaryLine(Mailer.InboxSummary('all', true))
 end
 Mailer.GoldSummary = goldSummary
+
+-- Collect All / Collect from Alts (1.4.0). Idle: both, from the mailbox. Any collection running:
+-- Collect All is Stop ("Stopping…", not clickable, while the request already sent is answered),
+-- Collect from Alts waits; the progress and the mode are on the status line.
+function Mailer.CollectButtonState()
+    if collecting() then
+        local stopping = Mailer.CollectStopping()
+        return {allText = stopping and 'Stopping…' or 'Stop', allOn = not stopping, altsText = 'Collect from Alts', altsOn = false,
+            progress = Mailer.CollectProgress()}
+    end
+    local open = Mailer.mailboxOpen and not fill
+    local s = open and Mailer.InboxSummary('all') or nil
+    return {allText = 'Collect All', allOn = open and (s.loading or s.mails > 0) or false,
+        altsText = 'Collect from Alts', altsOn = open and Mailer.AltCount() > 0 or false}
+end
+function Mailer.CollectTip(self, mode)
+    if not GameTooltip then return end
+    GameTooltip:SetOwner(self, 'ANCHOR_RIGHT')
+    if collecting() then
+        if mode == 'all' then
+            GameTooltip:SetText(Mailer.CollectStopping() and 'Stopping…' or 'Stop')
+            GameTooltip:AddLine('No new request; the one already sent finishes, then the result is shown.', 1, 1, 1, true)
+        else
+            GameTooltip:SetText('Collect from Alts')
+            GameTooltip:AddLine('Waits until the current collection is done.', 1, 1, 1, true)
+        end
+        local pr = Mailer.CollectProgress()
+        if pr then GameTooltip:AddLine(pr, 1, .82, .4, true) end
+        GameTooltip:Show()
+        return
+    end
+    GameTooltip:SetText(mode == 'alts' and 'Collect from Alts' or 'Collect All')
+    local lines, sum, notes = Mailer.CollectTooltip(mode)
+    for _, l in ipairs(lines) do GameTooltip:AddLine(l, 1, 1, 1, true) end
+    for i, l in ipairs(sum) do
+        if i == 1 then GameTooltip:AddLine(l, 1, .82, .4, true) else GameTooltip:AddLine(l, .85, .85, .85, true) end
+    end
+    for _, l in ipairs(notes) do GameTooltip:AddLine(l, .58, .58, .6, true) end
+    GameTooltip:AddLine('COD mail is never paid; no mail is deleted.', .58, .58, .6, true)
+    GameTooltip:Show()
+end
 
 -- NgcFinances (optional module): the Finances button opens its window; hidden when it is missing.
 function Mailer.FinancesAvailable()
@@ -2109,6 +2065,76 @@ local function mailSize()
     return w, h
 end
 
+---------------------------------------------------------------------------------------------
+-- The window per character (1.4.0): open / closed, position and lock, in
+-- NgcFarmDB.modules.mailer.windows[characterKey] = {open, x, y, locked, lastCollect}.
+-- Only a close you chose (x, Escape, the NgcFarm tab) is remembered as closed; the mailbox closing,
+-- logging out or /reload only hide it. The frame needs the mailbox, so it comes back when a mailbox
+-- opens. x, y: its top-left corner in UIParent units; none = beside the mail window (default).
+---------------------------------------------------------------------------------------------
+function Mailer.WinState()
+    local m = moduleDB()
+    if type(m.windows) ~= 'table' then m.windows = {} end
+    local key = Mailer.CharKey() or '?'
+    local w = m.windows[key]
+    if type(w) ~= 'table' then w = {open = m.frameOpen == true}; m.windows[key] = w end   -- 1.3: one switch for all
+    return w
+end
+function Mailer.Locked() return Mailer.WinState().locked == true end
+function Mailer.SetLocked(on)
+    Mailer.WinState().locked = on and true or false
+    Mailer.RefreshAll()
+    return true
+end
+function Mailer.ResetPosition()
+    local w = Mailer.WinState()
+    w.x, w.y = nil, nil
+    if Mailer.frame then Mailer.Layout() end
+    Mailer.RefreshAll()
+    return true
+end
+-- A top-left corner kept on the screen (all in UIParent units): after a resolution or UI scale
+-- change the frame is moved in, never lost. The saved value itself is kept.
+function Mailer.ClampPosition(x, y, w, h, sw, sh)
+    x, y, sw, sh = tonumber(x), tonumber(y), tonumber(sw), tonumber(sh)
+    if not (x and y and sw and sh and sw > 0 and sh > 0) then return nil end
+    w, h = tonumber(w) or 0, tonumber(h) or 0
+    x = math.max(0, math.min(x, sw - w))
+    y = math.min(sh, math.max(y, h))
+    return x, y
+end
+local function scaleRatio(f)
+    local fs = tonumber((try(f, 'GetEffectiveScale'))) or 1
+    local us = UIParent and tonumber((try(UIParent, 'GetEffectiveScale'))) or 1
+    if fs <= 0 or us <= 0 then return 1 end
+    return fs / us
+end
+-- After a drag: remember where the frame is (UIParent units).
+function Mailer.SavePosition()
+    local f = Mailer.frame
+    if not f then return false end
+    local left, top = tonumber((try(f, 'GetLeft'))), tonumber((try(f, 'GetTop')))
+    if not (left and top) then return false end
+    local r = scaleRatio(f)
+    local w = Mailer.WinState()
+    w.x, w.y = left * r, top * r
+    return true
+end
+-- Escape closes the Mailer frame first (a second Escape closes the mailbox). Out of combat only:
+-- keyboard propagation cannot be changed in combat, so there Escape works as before.
+local function inCombat() return InCombatLockdown and InCombatLockdown() and true or false end
+local function propagateKeys(f)
+    if f.keysBlocked and not inCombat() then try(f, 'SetPropagateKeyboardInput', true); f.keysBlocked = false end
+end
+function Mailer.OnFrameKey(f, key)
+    if key ~= 'ESCAPE' or inCombat() then return false end
+    try(f, 'SetPropagateKeyboardInput', false)          -- this Escape stops here
+    f.keysBlocked = true
+    Mailer.HideFrame('user')
+    if not after(0, function() propagateKeys(f) end) then propagateKeys(f) end
+    return true
+end
+
 local FILL_TIP = 'Prepare mail for the selected recipient.'
 local IGNORED_TIP = 'Items ignored for this recipient.'
 local SELECTED_TIP = 'Only these items go to this recipient.'
@@ -2122,6 +2148,10 @@ function Mailer.MailboxFrame()
     skin(f, T.bg, T.line)
     try(f, 'EnableMouse', true)
     try(f, 'SetClampedToScreen', true)
+    if not inCombat() then
+        try(f, 'EnableKeyboard', true); try(f, 'SetPropagateKeyboardInput', true)
+        f:SetScript('OnKeyDown', function(self, key) Mailer.OnFrameKey(self, key) end)
+    end
     f.logo = f:CreateTexture(nil, 'ARTWORK'); f.logo:SetSize(26, 26); place(f.logo, 'TOPLEFT', 10, -8)
     try(f.logo, 'SetTexture', LOGO)
     f.title = label(f, 'NgcFarm Mailer', 44, -14, 200, 14); try(f.title, 'SetTextColor', g[1], g[2], g[3])
@@ -2145,11 +2175,20 @@ function Mailer.MailboxFrame()
     head:SetScript('OnDragStart', function(self)
         self.dragged = true
         if GameTooltip then try(GameTooltip, 'Hide') end
-        local MF = _G.MailFrame
+        if not Mailer.Locked() then                   -- unlocked: the Mailer frame moves (1.4.0)
+            try(f, 'SetMovable', true); try(f, 'SetDontSavePosition', true)
+            self.moving = f; try(f, 'StartMoving'); return
+        end
+        local MF = _G.MailFrame                       -- locked: like before, the mail window may move
         if MF and try(MF, 'IsMovable') then self.moving = MF; try(MF, 'StartMoving') end
     end)
     head:SetScript('OnDragStop', function(self)
-        if self.moving then try(self.moving, 'StopMovingOrSizing'); self.moving = nil; Mailer.Layout() end
+        local moved = self.moving
+        if moved then
+            try(moved, 'StopMovingOrSizing'); self.moving = nil
+            if moved == f then try(f, 'SetUserPlaced', false); Mailer.SavePosition() end
+            Mailer.Layout()
+        end
         self.dragged = true                           -- the button-up after a drag is not a click
     end)
     head:SetScript('OnClick', function(self)
@@ -2163,7 +2202,9 @@ function Mailer.MailboxFrame()
     end)
     head:SetScript('OnEnter', function(self)
         if not GameTooltip then return end
-        GameTooltip:SetOwner(self, 'ANCHOR_RIGHT'); GameTooltip:SetText('Open Mailer settings'); GameTooltip:Show()
+        GameTooltip:SetOwner(self, 'ANCHOR_RIGHT'); GameTooltip:SetText('Open Mailer settings')
+        GameTooltip:AddLine(Mailer.Locked() and 'Window locked (Mailer settings → Options).' or 'Drag to move the window.', .58, .58, .6, true)
+        GameTooltip:Show()
     end)
     head:SetScript('OnLeave', hideTip)
     f.close = CreateFrame('Button', nil, f)
@@ -2171,14 +2212,23 @@ function Mailer.MailboxFrame()
     f.close.text = label(f.close, 'x', 6, -2, 14, 16); try(f.close.text, 'SetTextColor', T.dim[1], T.dim[2], T.dim[3])
     try(f.close, 'SetHighlightTexture', WHITE)
     local ch = try(f.close, 'GetHighlightTexture'); if ch then try(ch, 'SetVertexColor', 1, 1, 1, .08) end
-    f.close:SetScript('OnClick', function() Mailer.HideFrame() end)
+    f.close:SetScript('OnClick', function() Mailer.HideFrame('user') end)
     f.accent = f:CreateTexture(nil, 'ARTWORK'); place(f.accent, 'TOPLEFT', 1, -40)
     try(f.accent, 'SetColorTexture', g[1], g[2], g[3], .9)
     f.tabItems = button(f, 'Items', 12, TAB_Y, 96, function() Mailer.SetView('items') end)
     f.tabIgnored = button(f, 'Ignored', 112, TAB_Y, 120, function() Mailer.SetView('ignored') end)
+    f.tabInbox = button(f, 'Inbox', 236, TAB_Y, 70, function() Mailer.SetView('inbox') end)
+    f.tabInbox:SetScript('OnEnter', function(self)
+        if not GameTooltip then return end
+        GameTooltip:SetOwner(self, 'ANCHOR_RIGHT'); GameTooltip:SetText('Inbox')
+        GameTooltip:AddLine('What can be collected, the last collection and mail that expires soon.', 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    f.tabInbox:SetScript('OnLeave', hideTip)
     f.tabFinance = button(f, 'Finances', 236, TAB_Y, 90, function() Mailer.OpenFinances() end)
     finTip(f.tabFinance); showFinances(f.tabFinance)
     f.list = makeList(f, 10, CONTENT_Y, 300, 200)
+    if Mailer.BuildInboxView then Mailer.BuildInboxView(f) end
     f.list.host = 'frame'
     f.rules = ruleControls(f, 'frame', function() return Mailer.ActiveProfile().id end)
     f.rules:Hide()
@@ -2190,23 +2240,12 @@ function Mailer.MailboxFrame()
     f.total = label(b, '', 12, -34, 200, 12); try(f.total, 'SetWordWrap', false)
     f.sort = textButton(b, 90, function() Mailer.ToggleSort() end)
     f.sep = b:CreateTexture(nil, 'ARTWORK'); try(f.sep, 'SetColorTexture', T.line[1], T.line[2], T.line[3], 1)
-    f.take = button(b, 'Take All', 0, 0, 110, function()
-        local _, msg = Mailer.TakeAll()
-        if msg then say(msg) else Mailer.RefreshFrame() end
-    end)
-    f.take:SetScript('OnEnter', function(self)
-        if not GameTooltip then return end
-        GameTooltip:SetOwner(self, 'ANCHOR_RIGHT'); GameTooltip:SetText('Take All')
-        if Mailer.GoldOnly() then
-            GameTooltip:AddLine('Gold only: the money from every mail with money. Items stay; COD is never paid.', 1, 1, 1, true)
-            GameTooltip:AddLine(goldSummary(), 1, .82, .4, true)
-        else
-            GameTooltip:AddLine('Items and gold from mail with the NgcFarm subject. COD mail is never touched.', 1, 1, 1, true)
-        end
-        GameTooltip:AddLine('This character\'s mailbox; the recipient below does not matter here.', .58, .58, .6, true)
-        GameTooltip:Show()
-    end)
-    f.take:SetScript('OnLeave', hideTip)
+    f.collectAll = button(b, 'Collect All', 0, 0, 90, function() Mailer.CollectAllClicked(); Mailer.RefreshFrame() end)
+    f.collectAlts = button(b, 'Collect from Alts', 0, 0, 122, function() Mailer.CollectAltsClicked(); Mailer.RefreshFrame() end)
+    f.take = f.collectAll                                        -- 1.3 name
+    f.collectAll:SetScript('OnEnter', function(self) Mailer.CollectTip(self, 'all') end)
+    f.collectAlts:SetScript('OnEnter', function(self) Mailer.CollectTip(self, 'alts') end)
+    f.collectAll:SetScript('OnLeave', hideTip); f.collectAlts:SetScript('OnLeave', hideTip)
     f.gold = goldToggle(b, 0, 0)
     f.goldLabel = label(b, 'Gold only', 0, 0, 64, 12)
     f.goldSwitch = {f.gold, f.goldLabel}
@@ -2247,11 +2286,14 @@ local function layoutBottom(f, w)
     place(f.total, 'TOPLEFT', 12, -34); try(f.total, 'SetWidth', w - 124)
     place(f.sort, 'TOPLEFT', w - 102, -32)
     place(f.sep, 'TOPLEFT', 12, -52 - y); f.sep:SetSize(w - 24, 1)
-    local takeW, group = 110, 110 + 12 + 38 + 6 + 62
-    local x = math.floor((w - group) / 2)
-    place(f.take, 'TOPLEFT', x, -60 - y)
-    place(f.gold, 'TOPLEFT', x + takeW + 12, -62 - y)
-    place(f.goldLabel, 'TOPLEFT', x + takeW + 56, -66 - y)
+    -- Collect All | Collect from Alts | Gold only, one centred row
+    local allW, altsW = 90, 122
+    local group = allW + 4 + altsW + 8 + 24 + 52
+    local x = math.max(6, math.floor((w - group) / 2))
+    place(f.collectAll, 'TOPLEFT', x, -60 - y); f.collectAll:SetWidth(allW)
+    place(f.collectAlts, 'TOPLEFT', x + allW + 4, -60 - y); f.collectAlts:SetWidth(altsW)
+    place(f.gold, 'TOPLEFT', x + allW + altsW + 12, -62 - y)
+    place(f.goldLabel, 'TOPLEFT', x + allW + altsW + 38, -66 - y); try(f.goldLabel, 'SetWidth', 56)
     local ddW = math.min(w - 54, 300)
     x = math.floor((w - (30 + ddW)) / 2)
     place(f.toLabel, 'TOPLEFT', x, -99 - y)
@@ -2271,9 +2313,18 @@ function Mailer.Layout()
     local noRight = right and screen > 0 and (right + 36 + w) * scale > screen
     local noLeft = not left or (left - 4 - w) * scale < 0
     if noRight and not noLeft then side = 'left' end
-    if side == 'right' then place(f, 'TOPLEFT', MF, 'TOPRIGHT', 36, 0)
+    local win = Mailer.WinState()
+    local sw = UIParent and tonumber((try(UIParent, 'GetWidth'))) or nil
+    local sh = UIParent and tonumber((try(UIParent, 'GetHeight'))) or nil
+    local r = scaleRatio(f)
+    local x, y = Mailer.ClampPosition(win.x, win.y, w * r, h * r, sw, sh)
+    if x then
+        place(f, 'TOPLEFT', UIParent, 'BOTTOMLEFT', x / r, y / r)       -- moved by the player (kept on screen)
+        side = 'free'
+    elseif side == 'right' then place(f, 'TOPLEFT', MF, 'TOPRIGHT', 36, 0)
     else place(f, 'TOPRIGHT', MF, 'TOPLEFT', -4, 0) end
     f.side = side
+    Mailer.LayoutTabs(f, w)
     f.accent:SetSize(w - 2, 2)
     try(f.title, 'SetWidth', w - 90)
     f.head:SetSize(math.max(60, w - 6 - 34), 32)          -- up to the close button, never over it
@@ -2281,13 +2332,38 @@ function Mailer.Layout()
     local contentH = h + CONTENT_Y - bh - 4                       -- the content ends above the bottom panel
     f.contentH = contentH
     f.contentW = w
-    f.list:Show()
     Mailer.PlaceList(f)
+end
+-- Tabs across the frame width: Items, Ignored / Selected, Inbox, Finances (when installed).
+function Mailer.LayoutTabs(f, w)
+    local tabs = {{f.tabItems, 64}, {f.tabIgnored, 100}, {f.tabInbox, 64}}
+    if Mailer.FinancesAvailable() then tabs[#tabs + 1] = {f.tabFinance, 78} end
+    local want, gap = 0, 4
+    for _, t in ipairs(tabs) do want = want + t[2] end
+    local avail = w - 24 - gap * (#tabs - 1)
+    local k = math.min(1.25, avail / want)
+    local x = 12
+    for _, t in ipairs(tabs) do
+        local tw = math.floor(t[2] * k)
+        place(t[1], 'TOPLEFT', x, TAB_Y); t[1]:SetWidth(tw)
+        x = x + tw + gap
+    end
 end
 -- The list under the tabs; on the rule tab (Ignored / Selected) under the send mode row and, in
 -- Selected mode, the add row. Resized only when that changes.
 function Mailer.PlaceList(f)
     if not (f and f.contentW) then return end
+    if f.view == 'inbox' then
+        f.rules:Hide(); f.list:Hide()
+        if f.inboxView then
+            place(f.inboxView, 'TOPLEFT', 10, CONTENT_Y)
+            f.inboxView:SetSize(f.contentW - 20, f.contentH); f.inboxView:Show()
+            if Mailer.LayoutInboxView then Mailer.LayoutInboxView(f) end
+        end
+        return
+    end
+    f.list:Show()
+    if f.inboxView then f.inboxView:Hide() end
     local top = 0
     if f.view == 'ignored' then
         local p = Mailer.ActiveProfile()
@@ -2305,7 +2381,7 @@ end
 function Mailer.SetView(view)
     local f = Mailer.frame
     if not f then return end
-    f.view = view == 'ignored' and 'ignored' or 'items'
+    f.view = (view == 'ignored' or view == 'inbox') and view or 'items'
     f.list.offset = 0
     Mailer.CloseMenu()
     if GameTooltip then try(GameTooltip, 'Hide') end
@@ -2325,25 +2401,30 @@ function Mailer.OpenSettings()
     return true
 end
 
-function Mailer.ShowFrame()
+-- reason 'restore': the mailbox opened and the window was open last time (nothing is saved);
+-- anything else is the player opening it (remembered for this character).
+function Mailer.ShowFrame(reason)
     local f = Mailer.MailboxFrame()
     if not f then return end
-    Mailer.message = nil
+    if not collecting() then Mailer.message = nil end
     Mailer.Layout()
     f:Show()
-    moduleDB().frameOpen = true
+    propagateKeys(f)
+    if reason ~= 'restore' then Mailer.WinState().open = true end
     if Mailer.tab then try(Mailer.tab, 'SetChecked', true) end
     Mailer.RefreshFrame()
 end
-function Mailer.HideFrame()
+-- reason 'system': hidden without it being the player's choice (nothing saved); default: the
+-- player closed it (x, Escape, the NgcFarm tab), remembered as closed for this character.
+function Mailer.HideFrame(reason)
     Mailer.CloseMenu()
     if Mailer.frame then Mailer.frame:Hide() end
-    moduleDB().frameOpen = false
+    if reason ~= 'system' then Mailer.WinState().open = false end
     if Mailer.tab then try(Mailer.tab, 'SetChecked', false) end
     Mailer.WindowClosed()
 end
 function Mailer.ToggleFrame()
-    if Mailer.frame and Mailer.frame:IsShown() then Mailer.HideFrame() else Mailer.ShowFrame() end
+    if Mailer.frame and Mailer.frame:IsShown() then Mailer.HideFrame('user') else Mailer.ShowFrame('user') end
 end
 
 function Mailer.RefreshFrame()
@@ -2353,19 +2434,29 @@ function Mailer.RefreshFrame()
     f.profile:SetValue(Mailer.ProfileLabel(p), not p.character)
     setEnabled(f.profile, not fill); try(f.profile, 'SetAlpha', fill and .45 or 1)
     local canMail = Mailer.CanMail(p)
-    setEnabled(f.fill, canMail and Mailer.mailboxOpen and not fill and not take)
+    setEnabled(f.fill, canMail and Mailer.mailboxOpen and not fill and not collecting())
     f.fill:SetText(fill and 'Filling…' or 'Fill Mail')
-    local inbox = Mailer.InboxCount()
-    setEnabled(f.take, Mailer.mailboxOpen and not fill and not take and inbox > 0)
-    f.take:SetText(take and 'Taking…' or (inbox > 0 and ('Take All (%d)'):format(inbox) or 'Take All'))
+    local cs = Mailer.CollectButtonState()
+    f.collectAll:SetText(cs.allText); setEnabled(f.collectAll, cs.allOn)
+    f.collectAlts:SetText(cs.altsText); setEnabled(f.collectAlts, cs.altsOn)
     paintGold(f.goldSwitch)
     Mailer.PaintMenu()
     paintTab(f.tabFinance, false); showFinances(f.tabFinance)
     local items = f.view == 'items'
     if items then f.total:Show() else f.total:Hide(); f.sort:Hide() end
+    paintTab(f.tabInbox, f.view == 'inbox')
+    if f.view == 'inbox' then
+        paintTab(f.tabItems, false); paintTab(f.tabIgnored, false)
+        local rules, mode = Mailer.RuleList(p.id)
+        f.tabIgnored:SetText(('%s (%d)'):format(mode == 'selected' and 'Selected' or 'Ignored', #rules))
+        Mailer.PlaceList(f)
+        if Mailer.PaintInboxView then Mailer.PaintInboxView(f) end
+        f.status:SetText(cs.progress or Mailer.message or 'Collect from this character\'s mailbox. COD mail is never paid.')
+        return
+    end
     local list, stacks, info
     local cache = Mailer.lastScan
-    if (fill or take) and cache and cache.id == p.id and cache.rev == Mailer.rev then
+    if (fill or collecting()) and cache and cache.id == p.id and cache.rev == Mailer.rev then
         list, stacks, info = cache[1], cache[2], cache[3]          -- busy: no bag rescan on every event
     else
         list, stacks, info = Mailer.Scan(p.id)
@@ -2383,17 +2474,17 @@ function Mailer.RefreshFrame()
         if info.locked > 0 then summary = summary .. (', %d in the mail'):format(info.locked) end
         if info.loading > 0 then summary = summary .. ', loading item data…' end
         if info.noneSelected then summary = SELECT_HINT end
-        f.status:SetText(Mailer.message or summary)
+        f.status:SetText(cs.progress or Mailer.message or summary)
         f.total:SetText(totalText(info))
         paintSort(f.sort)
     else
         f.rules:Paint(p)
         if mode == 'selected' then
             f.list:SetData(rules, 'selected', SELECT_HINT)
-            f.status:SetText(Mailer.message or SELECTED_TIP)
+            f.status:SetText(cs.progress or Mailer.message or SELECTED_TIP)
         else
             f.list:SetData(rules, 'ignored', 'No ignored items. The red - on the Items tab adds one.')
-            f.status:SetText(Mailer.message or IGNORED_TIP)
+            f.status:SetText(cs.progress or Mailer.message or IGNORED_TIP)
         end
     end
 end
@@ -2402,7 +2493,7 @@ end
 -- Module page in the NgcFarm main window: Mailer (settings), Items, Ignored and History.
 -- Items works anywhere (no mailbox needed): the same list, values, skips and + / - as at the mailbox.
 ---------------------------------------------------------------------------------------------
-local PAGE_VIEWS = {main = true, items = true, ignored = true, history = true}
+local PAGE_VIEWS = {main = true, items = true, ignored = true, history = true, characters = true, rules = true}
 local HISTORY_ROWS = 16
 local HISTORY_NOTE = 'Mail sent to your recipients from all your characters; value = NgcFarm prices when sent, plus gold. Click a day for its mails; the red x deletes a day or a mail (click twice).'
 local SHARED_NOTE = 'Settings are shared across characters on this account.'
@@ -2416,7 +2507,9 @@ function Mailer.Build(page, api)
     page.tabItems = button(page, 'Items', 138, -48, 110, function() Mailer.PageView('items') end)
     page.tabIgnored = button(page, 'Ignored', 254, -48, 130, function() Mailer.PageView('ignored') end)
     page.tabHistory = button(page, 'History', 390, -48, 110, function() Mailer.PageView('history') end)
-    page.tabFinance = button(page, 'Finances', 506, -48, 120, function() Mailer.OpenFinances() end)
+    page.tabChars = button(page, 'My characters', 506, -48, 130, function() Mailer.PageView('characters') end)
+    page.tabRules = button(page, 'Send rules', 642, -48, 110, function() Mailer.PageView('rules') end)
+    page.tabFinance = button(page, 'Finances', 758, -48, 110, function() Mailer.OpenFinances() end)
     finTip(page.tabFinance); showFinances(page.tabFinance)
 
     -- Mailer: recipient profiles (account-wide) and options.
@@ -2527,14 +2620,30 @@ function Mailer.Build(page, api)
     local goldNote = label(main, GOLD_TIP .. ' COD is never paid.', 400, -337, 560, 12)
     goldNote:SetTextColor(T.dim[1], T.dim[2], T.dim[3])
     page.goldSwitch = {page.gold, page.goldLabel}
+    -- The window at the mailbox: per character (1.4.0).
+    local function toggle(y, onClick)
+        local c
+        if U.toggle then c = U.toggle(main, 22, y) else
+            c = CreateFrame('CheckButton', nil, main, 'UICheckButtonTemplate'); c:SetPoint('TOPLEFT', 22, y - 4)
+        end
+        c:SetScript('OnClick', function(self) try(self, 'Paint'); onClick(self:GetChecked() and true or false) end)
+        return c
+    end
+    page.lock = toggle(-364, function(on) Mailer.SetLocked(on) end)
+    label(main, 'Lock window', 72, -366, 200, 13)
+    page.resetPos = button(main, 'Reset position', 230, -362, 140, function() Mailer.ResetPosition() end)
+    local lockNote = label(main, 'This character: the Mailer window at the mailbox (drag its title to move it).', 400, -367, 560, 12)
+    lockNote:SetTextColor(T.dim[1], T.dim[2], T.dim[3])
+    page.expiry = toggle(-394, function(on) Mailer.SetExpiryOn(on) end)
+    label(main, 'Mark expiring mail', 72, -396, 320, 13)
+    local expNote = label(main, 'Less than 3 days left: marked in the inbox and listed under Inbox in the Mailer window.', 400, -397, 560, 12)
+    expNote:SetTextColor(T.dim[1], T.dim[2], T.dim[3])
     page.help = label(main, table.concat({
-        'At a mailbox, the NgcFarm tab on the mail window opens the Mailer frame:',
-        '  • Items: what in your bags can go to the recipient picked at "To:"; click an item to skip it until the Mailer closes; green + / red - add it to Selected / Ignored;',
-        '  • every item list is grouped by item class: click a group header to fold or open it; the logo or title opens this page;',
-        '  • Fill Mail prepares the mail for that recipient (it never sends; it stops on another recipient, gold or COD);',
-        '  • Take All empties NgcFarm mail on this character, with Gold only just the money; the recipient does not matter there;',
-        '  • Finances (with the NgcFinances module): account gold, income and expenses, in its own window.',
-        'Right-click the tab to open this page.'}, '\n'), 22, -376, 960, 12)
+        'At a mailbox, the NgcFarm tab on the mail window opens the Mailer window (it reopens where you left it, per character):',
+        '  • Items: what in your bags can go to the recipient at "To:"; click to skip until the Mailer closes; green + / red - add it to Selected / Ignored;',
+        '  • Fill Mail prepares the mail for that recipient (it never sends); Send rules (tab above) prepare mail for your alts by item or category;',
+        '  • Collect All takes items and gold from your mail, Collect from Alts only from My characters; it turns into Stop while it runs;',
+        '  • Inbox: what can be collected, the last result and mail that expires soon. COD mail is never paid.'}, '\n'), 22, -428, 960, 12)
     page.help:SetTextColor(T.dim[1], T.dim[2], T.dim[3])
 
     -- Items: the bag list, also away from a mailbox (for the profile selected under Recipients).
@@ -2662,6 +2771,8 @@ function Mailer.Build(page, api)
     page.historyNote:SetTextColor(T.dim[1], T.dim[2], T.dim[3])
     hist:Hide()
 
+    if Mailer.BuildCharactersView then Mailer.BuildCharactersView(page) end
+    if Mailer.BuildRulesView then Mailer.BuildRulesView(page) end
     page.view = 'main'
     page.profOffset = 0
     Mailer.page = page
@@ -2862,8 +2973,12 @@ function Mailer.Refresh(force)
     local view = page.view
     paintTab(page.tabMain, view == 'main'); paintTab(page.tabItems, view == 'items')
     paintTab(page.tabIgnored, view == 'ignored'); paintTab(page.tabHistory, view == 'history')
+    paintTab(page.tabChars, view == 'characters'); paintTab(page.tabRules, view == 'rules')
     paintTab(page.tabFinance, false); showFinances(page.tabFinance)
-    local frames = {main = page.main, items = page.itemsView, ignored = page.ignoredView, history = page.historyView}
+    page.lock:SetChecked(Mailer.Locked()); try(page.lock, 'Paint')
+    page.expiry:SetChecked(Mailer.ExpiryOn()); try(page.expiry, 'Paint')
+    local frames = {main = page.main, items = page.itemsView, ignored = page.ignoredView, history = page.historyView,
+        characters = page.charsView, rules = page.rulesView}
     for key, frame in pairs(frames) do if key == view then frame:Show() else frame:Hide() end end
     page.profIgnored.profileId, page.itemsList.profileId, page.ignoredList.profileId = p.id, p.id, p.id
     local rules, mode = Mailer.RuleList(p.id)
@@ -2900,6 +3015,10 @@ function Mailer.Refresh(force)
         end
     elseif view == 'history' then
         paintHistory(page)
+    elseif view == 'characters' and Mailer.PaintCharactersView then
+        Mailer.PaintCharactersView(page)
+    elseif view == 'rules' and Mailer.PaintRulesView then
+        Mailer.PaintRulesView(page)
     end
 end
 
@@ -2974,13 +3093,25 @@ end
 -- After a Mailer mail with stacks left is sent, prepare the next one (option, on by default).
 local function refill()
     -- Only for the profile the last Fill Mail was for: a recipient picked since then is not mailed silently.
-    if not (Mailer.refillPending and Mailer.RefillOn() and Mailer.mailboxOpen and Mailer.refillProfile == Mailer.ActiveProfile().id) then
+    if Mailer.refillPending and Mailer.refillPackage and Mailer.RefillOn() and Mailer.mailboxOpen then
+        Mailer.refillPending = false
+        local pkg = Mailer.refillPackage
+        local function again()
+            if not Mailer.mailboxOpen or fill or collecting() then return end
+            local _, msg = Mailer.FillPackage(pkg)
+            if msg then say(msg) else Mailer.RefreshAll() end
+        end
+        if not after(.5, again) then again() end
+        return
+    end
+    if not (Mailer.refillPending and Mailer.RefillOn() and Mailer.mailboxOpen and not Mailer.refillPackage
+        and Mailer.refillProfile == Mailer.ActiveProfile().id) then
         Mailer.refillPending = false; return
     end
     Mailer.refillPending = false
     local profile = Mailer.refillProfile
     local function go()
-        if not Mailer.mailboxOpen or fill or take or Mailer.ActiveProfile().id ~= profile then return end
+        if not Mailer.mailboxOpen or fill or collecting() or Mailer.ActiveProfile().id ~= profile then return end
         local _, msg = Mailer.Fill()
         if msg then say(msg) else Mailer.RefreshFrame() end
     end
@@ -3007,30 +3138,39 @@ end
 local events = CreateFrame('Frame')
 for _, e in ipairs({'MAIL_SHOW', 'MAIL_CLOSED', 'BAG_UPDATE', 'BAG_UPDATE_DELAYED', 'ITEM_LOCK_CHANGED',
     'MAIL_SEND_INFO_UPDATE', 'MAIL_SEND_SUCCESS', 'MAIL_FAILED', 'MAIL_INBOX_UPDATE', 'MAIL_SUCCESS', 'PLAYER_MONEY',
-    'GET_ITEM_INFO_RECEIVED', 'ITEM_DATA_LOAD_RESULT'}) do
+    'GET_ITEM_INFO_RECEIVED', 'ITEM_DATA_LOAD_RESULT', 'UI_ERROR_MESSAGE', 'PLAYER_LOGIN', 'PLAYER_ENTERING_WORLD',
+    'DISPLAY_SIZE_CHANGED', 'UI_SCALE_CHANGED'}) do
     pcall(events.RegisterEvent, events, e)       -- an event this client does not have is skipped
 end
-local takeEvents = {MAIL_INBOX_UPDATE = true, MAIL_SUCCESS = true, PLAYER_MONEY = true, BAG_UPDATE = true, BAG_UPDATE_DELAYED = true}
-events:SetScript('OnEvent', function(_, event)
+events:SetScript('OnEvent', function(_, event, ...)
     if event == 'MAIL_SHOW' then
         Mailer.mailboxOpen = true
+        Mailer.inboxReady = false                 -- until the inbox has been read (MAIL_INBOX_UPDATE)
         local tab = Mailer.MailboxTab()
         if tab then tab:Show() end
+        if Mailer.InstallMailHooks then Mailer.InstallMailHooks() end
         Mailer.activeId = Mailer.DefaultId()      -- every opened mailbox starts with the default profile
         Mailer.message = nil
-        if moduleDB().frameOpen then Mailer.ShowFrame() end
+        if Mailer.WinState().open then Mailer.ShowFrame('restore') end   -- this character's choice
         Mailer.Refresh()
     elseif event == 'MAIL_CLOSED' then
         Mailer.mailboxOpen = false
+        Mailer.inboxReady = false
         Mailer.refillPending = false
         sending = nil
         Mailer.CloseMenu()
         if fill then Mailer.FinishFill('closed') end
-        if take then Mailer.FinishTake('closed') end
+        if collecting() then Mailer.FinishCollect('closed') end
         Mailer.WindowClosed()                     -- the mailbox window went with the mailbox
         Mailer.Refresh()
+    elseif event == 'PLAYER_LOGIN' or event == 'PLAYER_ENTERING_WORLD' then
+        if Mailer.RegisterMe then pcall(Mailer.RegisterMe) end      -- My characters: this one is yours
+    elseif event == 'DISPLAY_SIZE_CHANGED' or event == 'UI_SCALE_CHANGED' then
+        if Mailer.frame and Mailer.frame:IsShown() then Mailer.Layout() end     -- kept on the screen
     else
-        if takeEvents[event] and take then Mailer.TakeConfirm(false) end
+        if event == 'MAIL_INBOX_UPDATE' and Mailer.mailboxOpen then Mailer.inboxReady = true end
+        if collecting() and Mailer.CollectEvent then Mailer.CollectEvent(event, ...) end
+        if event == 'UI_ERROR_MESSAGE' then return end
         if event == 'MAIL_SEND_SUCCESS' then
             Mailer.message = nil
             Mailer.RecordSent()
@@ -3052,8 +3192,34 @@ function Mailer.Diag()
         id and id.key or '?', id and id.legacyKey or '?'))
     chat(('  UnitName: %s; UnitFullName: %s; realm: "%s"; %d recipient profiles (account-wide)'):format(both(UnitName),
         both(UnitFullName), realm(), #Mailer.Profiles()))
+    local me = Mailer.Me and Mailer.Me()
+    chat(('  My characters: %s as "%s"; %d other character(s) for Collect from Alts. /ngcmailer senders: the senders in your mailbox.'):format(
+        me and 'this character' or 'not yet (full name unknown)', me and me.id or '?', Mailer.AltCount and Mailer.AltCount() or 0))
 end
+-- /ngcmailer senders: each sender as the game writes it, and whether Collect from Alts takes it.
+function Mailer.DiagSenders()
+    if not (Mailer.mailboxOpen and GetInboxNumItems) then chat('Mailer: open a mailbox first.'); return end
+    local n = GetInboxNumItems() or 0
+    chat(('Mailer: %d mail(s) in the mailbox.'):format(n))
+    for i = 1, math.min(n, 50) do
+        local _, _, sender, subject = GetInboxHeaderInfo(i)
+        local alt = Mailer.SenderAlt and Mailer.SenderAlt(sender)
+        chat(('  %d. "%s" — %s: %s'):format(i, tostring(sender), tostring(subject),
+            alt and '|cff8bd5abmy character|r' or (sender and 'not on My characters' or 'not loaded yet')))
+    end
+end
+-- Helpers for the other files of the addon (Characters, Collect, Rules, Panels).
+Mailer._H = {try = try, ui = ui, theme = theme, gold = gold, trim = trim, plural = plural, shortMoney = shortMoney,
+    skin = skin, label = label, button = button, setEnabled = setEnabled, place = place, after = after, money = money,
+    say = say, chat = chat, hideTip = hideTip, paintTab = paintTab, textButton = textButton, makeList = makeList,
+    freeBagSlots = freeBagSlots, slotInfo = slotInfo, numSlots = numSlots, mailable = mailable, itemIcon = itemIcon,
+    nameOf = nameOf, requestItem = requestItem, infoInstant = infoInstant, infoFull = infoFull, className = className,
+    goldToggle = goldToggle, WHITE = WHITE, ICON = ICON, ROW = ROW, GOLD_HEX = GOLD_HEX, GREEN_HEX = GREEN_HEX,
+    DIM_HEX = DIM_HEX, MEDIA_NGC = MEDIA_NGC}
+
 if SlashCmdList then
     SLASH_NGCMAILER1 = '/ngcmailer'
-    SlashCmdList.NGCMAILER = function() Mailer.Diag() end
+    SlashCmdList.NGCMAILER = function(msg)
+        if trim(msg):lower() == 'senders' then Mailer.DiagSenders() else Mailer.Diag() end
+    end
 end

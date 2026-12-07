@@ -169,7 +169,7 @@ db.mailer = legacy()
 local ns, M
 local function loadAddon()                                  -- the files of the TOC, in order (also: /reload)
     ns = {}
-    for _, file in ipairs({'Mailer.lua'}) do assert(loadfile(file))('NgcFarm_Mailer', ns) end
+    for _, file in ipairs({'Mailer.lua', 'Characters.lua', 'Collect.lua', 'Rules.lua', 'Panels.lua'}) do assert(loadfile(file))('NgcFarm_Mailer', ns) end
     M = ns.Mailer
 end
 loadAddon()
@@ -566,8 +566,9 @@ check('Take All and Gold only: this character\'s mailbox, whatever profile is pi
     M.SetGoldOnly(false)
     M.SelectProfile(bank.id); inboxes[1] = M.InboxCount()
     M.SelectProfile(alch.id); inboxes[2] = M.InboxCount()
-    assert(inboxes[1] == 1 and inboxes[2] == 1)
+    assert(inboxes[1] == 2 and inboxes[2] == 2)
     M.SetGoldOnly(true)
+    event('MAIL_INBOX_UPDATE')
     assert(M.InboxCount() == 2)
     M.TakeAll()
     for _ = 1, 30 do if not M.Taking() then break end; event('MAIL_INBOX_UPDATE') end

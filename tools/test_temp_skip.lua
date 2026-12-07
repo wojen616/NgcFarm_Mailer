@@ -170,7 +170,7 @@ db.mailer = legacy()
 local ns, M
 local function loadAddon()                                  -- the files of the TOC, in order (also: /reload)
     ns = {}
-    for _, file in ipairs({'Mailer.lua'}) do assert(loadfile(file))('NgcFarm_Mailer', ns) end
+    for _, file in ipairs({'Mailer.lua', 'Characters.lua', 'Collect.lua', 'Rules.lua', 'Panels.lua'}) do assert(loadfile(file))('NgcFarm_Mailer', ns) end
     M = ns.Mailer
 end
 loadAddon()

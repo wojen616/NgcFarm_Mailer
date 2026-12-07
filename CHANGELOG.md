@@ -1,5 +1,47 @@
 # NgcFarm Mailer changelog
 
+## 1.4.0 — Collect All / from Alts, window memory, My characters, send rules (2026-12-07)
+- **Window per character**: open / closed, position and **Lock window** are remembered for each
+  character (`windows[key]`) and restored at the next mailbox, after /reload and a new login. Only a
+  close you chose counts: the x, the NgcFarm tab, or **Escape** (the first Escape closes the Mailer
+  window, the second the mailbox; out of combat). The mailbox closing or logging out never saves
+  "closed". Drag the logo / title to move it (unlocked; locked: the mail window moves as before).
+  **Reset position** puts it back beside the mail window; the position is kept on the screen after a
+  resolution / UI scale change (the saved value stays). The 1.3 account-wide `frameOpen` is the
+  starting value for each character.
+- **Collect All** (replaces Take All: every mail that can be collected, not only NgcFarm subjects)
+  and **Collect from Alts** (only mail whose sender is exactly one of My characters). One queue:
+  while either runs, Collect All is **Stop** and Collect from Alts is disabled; the status line shows
+  mode and progress ("Collecting from alts: 3/12"). Stop: no new request; the one on its way is
+  waited for ("Stopping…", not clickable), then both buttons are idle again. One request at a time,
+  confirmed only when the inbox shows that money / attachment gone (and `C_Mail.IsCommandPending` is
+  idle); each step reads the inbox again from the last mail (index changes, new mail, server
+  updates). Timers re-check and give up (3 lost tries), they never decide what was collected.
+  COD and GM mail are skipped, nothing is deleted. Full bags, a mailbox error and the mailbox closing
+  end the run with the reason; a unique item you already carry or a refused take skips that mail.
+  Gold only still applies (both modes).
+- **Summaries before collecting** in the button tooltips: "12 messages · 34 items · 18g", items =
+  units (stacks in the next line), COD / GM not counted, "Loading the mailbox…" instead of a zero.
+- **Result after collecting**: Inbox tab (and the status line): mode, gold and items the game
+  confirmed (units across stacks; never the money balance), messages fully / partly collected,
+  skipped messages with reasons, interrupted runs with the reason; empty lines left out. Kept until
+  the next run (also after closing the window and /reload, per character). One chat line:
+  "Mailer: collected 125g 42s 10c, 47 items from 8 messages." No popup.
+- **My characters** (page tab): this character on login (and, once, the characters that sent mail
+  with Mailer, from the history), add / remove by hand; account-wide; identity = name + realm.
+  **Favorite recipients** and the favorites button next to "To:" in Send Mail (favorites, then your
+  characters; a click only fills in the recipient). `/ngcmailer senders` shows how the game writes
+  the senders in your mailbox.
+- **Expiring mail**: under 3 days, listed on the Inbox tab with time left and count; marked in the
+  game's inbox list (orange bar, time left) with **Mark expiring mail** (Options / Inbox tab, on by
+  default). No popups.
+- **Send rules** (page tab): item / category / subcategory → recipient, on / off, Keep (units per
+  item, whole stacks only). Deterministic: item before subcategory before category, then list order;
+  a stack goes to one package only. Preview per recipient (items, units, stacks, mails, postage
+  estimate); **Prepare mail** fills Send Mail with Fill Mail's checks; you press Send.
+- Code split: `Characters.lua`, `Collect.lua`, `Rules.lua`, `Panels.lua`. Tests: `tools/test_collect.lua`
+  (18); Take All tests in `test_mailer.lua` rewritten for Collect All.
+
 ## 1.3.0 — Item groups, settings from the header (2026-12-05)
 - **Groups by item class** on every item list: Items, Ignored / Selected (frame and page) and the
   recipient's list under Recipients. Class and name come from the game (`C_Item.GetItemInfoInstant`

@@ -169,7 +169,7 @@ db.mailer = legacy()
 local ns, M
 local function loadAddon()                                  -- the files of the TOC, in order (also: /reload)
     ns = {}
-    for _, file in ipairs({'Mailer.lua'}) do assert(loadfile(file))('NgcFarm_Mailer', ns) end
+    for _, file in ipairs({'Mailer.lua', 'Characters.lua', 'Collect.lua', 'Rules.lua', 'Panels.lua'}) do assert(loadfile(file))('NgcFarm_Mailer', ns) end
     M = ns.Mailer
 end
 loadAddon()
@@ -406,7 +406,7 @@ check('Take All and Gold only do not care about the send mode', function()
     M.SelectProfile('p2'); local a = M.InboxCount()
     M.SelectProfile('p1'); local b = M.InboxCount()
     M.SetGoldOnly(true); local c = M.InboxCount(); M.SetGoldOnly(false)
-    assert(a == 1 and b == 1 and c == 2)
+    assert(a == 2 and b == 2 and c == 2)
     inbox = {}
 end)
 

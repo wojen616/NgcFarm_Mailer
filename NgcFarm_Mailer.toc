@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## Title: NgcFarm Mailer
 ## Notes: NgcFarm module: prepare mail with your farmed items for your banker and other characters (recipient profiles). Finances: the NgcFinances module.
-## Version: 1.3.0
+## Version: 1.4.0
 ## Dependencies: NgcFarm
 ## IconTexture: Interface\AddOns\NgcFarm_Mailer\Media\mailer
 ## X-NgcFarm-Module: mailer
@@ -9,3 +9,7 @@
 ## X-NgcFarm-Action: Open mailer
 
 Mailer.lua
+Characters.lua
+Collect.lua
+Rules.lua
+Panels.lua
