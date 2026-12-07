@@ -38,6 +38,8 @@ sidebar under **Modules**; values need NgcFarm with `NgcFarmAPI.ItemValue` (API 
      Mail keep them. Closing the Mailer (the window at the mailbox, and the Mailer page if it is open)
      drops them all. Never saved, never added to Selected / Ignored.
    - Item count, stacks and Total count only what Fill Mail would really attach (skipped items not).
+   - Total: **AH** (NgcFarm prices, never vendor in their place) and **Vendor** (item sell price), unit price x count;
+     "(partial)" when some items have no price (hover for the count and the AH source). **Gold** in the letter is shown apart.
    - **Groups**: Items, Ignored, Selected and the recipient's list in the settings are grouped by the
      game's item class (its localized name; key = class id; order by class id, "Other" last; the
      list's sort inside a group). Items without item data yet sit in "Other" until the data comes.

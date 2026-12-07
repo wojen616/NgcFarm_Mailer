@@ -1,5 +1,17 @@
 # NgcFarm Mailer changelog
 
+## 1.4.2 — Total with AH, Vendor and Gold (2026-12-07)
+- The Items **Total** line shows two sums for the same items as before (what Fill Mail would attach,
+  skipped items left out): **AH** and **Vendor**, each unit price x count. AH prices come from
+  NgcFarm's price mechanism (the source chosen in its Options, with its AH fallback); a missing AH
+  price is never replaced by the vendor price. Vendor prices: the item's sell price from item data.
+  An item without a price is not counted as 0: the sum is marked "(partial)", or "no price" when
+  nothing is priced. **Gold** typed into the Send Mail letter is shown apart, never added to AH or
+  Vendor. Hover the line: units and stacks, items without an AH / vendor price, the AH source.
+  The line stays left of "Sort: value" (its width measured by the client); when it does not fit
+  (narrow window, wider font) the parts move to a second line and the panel grows. Collecting and
+  sending are unchanged.
+
 ## 1.4.1 — Gold only switch layout (2026-12-07)
 - The **Gold only** switch no longer covers its label and the label no longer wraps or gets cut: the
   label sits right of the switch with a gap, on one line, as wide as the client measures the text

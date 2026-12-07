@@ -144,6 +144,11 @@ NgcFarmAPI = {
     Money = function(c) return c .. 'c' end,
     ItemValue = function(id, count) local unit = ({[2589] = 10, [4306] = 50, [2318] = 30, [3371] = 1})[id]; return unit and unit * count end,
 }
+-- NgcFarm's price mechanism (1.4.2 Total: AH from it, never the vendor price in its place)
+NgcFarm = {Prices = {
+    Market = function(id) local unit = ({[2589] = 10, [4306] = 50, [2318] = 30, [3371] = 1})[id]; return unit, unit and {source = 'Auctionator'} or 'no-market-price' end,
+    Source = function() return 'auctionator' end, SOURCE_NAMES = {auctionator = 'Auctionator'},
+    FallbackEnabled = function() return false end}}
 -- 0.2.0 data (one banker / ignore list for the account) is moved to the first character.
 NgcFarmAPI.DB('mailer').banker = 'Oldbank'
 NgcFarmAPI.DB('mailer').ignored = {[1234] = {name = 'Old Ignored'}}
@@ -285,7 +290,8 @@ check('mailbox tab: once, toggles the frame; frame takes the mailbox size and si
     assert(visibleRows(f.list) == '4306,2318,2589,765', visibleRows(f.list))
     assert(f.list.rows[1].group and f.list.rows[1].group.name == 'Trade Goods' and f.list.rows[1].group.count == 4, '1.3.0: group header first')
     assert(f.list.rows[2].value.text:find('10', 1, true) and f.list.rows[5].value.text:find('—', 1, true), 'value column')
-    assert(f.total.text:find('Total: 1720c', 1, true) and f.total.text:find('1 item without a price', 1, true), f.total.text)
+    assert(f.total.text:find('AH: 1720c', 1, true) and f.total.text:find('(partial)', 1, true), f.total.text)
+    assert(f.total.text:find('Vendor: 80c', 1, true) and not f.total.text:find('Gold', 1, true), f.total.text)
     assert(f.sort.text.text:find('Sort: value', 1, true))
     assert(f.status:GetText():find('4 items, 5 stacks to mail, 1 in the mail', 1, true), f.status:GetText())
     tab.scripts.OnClick(tab, 'RightButton')
@@ -563,7 +569,7 @@ check('module page Items: the bag list away from the mailbox, with values and th
     page.tabItems.scripts.OnClick(page.tabItems)
     assert(page.itemsView:IsShown() and not page.main:IsShown())
     assert(visibleRows(page.itemsList) == '4306,2318,2589,765', visibleRows(page.itemsList))
-    assert(page.itemsTotal.text:find('Total: 1720c', 1, true))
+    assert(page.itemsTotal.text:find('AH: 1720c', 1, true), page.itemsTotal.text)
     page.itemsSort.scripts.OnClick(page.itemsSort)
     assert(visibleRows(page.itemsList) == '2318,2589,4306,765', 'sorted by name')
     page.itemsSort.scripts.OnClick(page.itemsSort)

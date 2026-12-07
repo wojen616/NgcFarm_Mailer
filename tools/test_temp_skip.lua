@@ -152,6 +152,7 @@ NgcFarmAPI = {
     Money = function(c) return c .. 'c' end,
     ItemValue = function(id, count) local unit = ({[2589] = 10, [4306] = 50, [2318] = 30, [3371] = 1})[id]; return unit and unit * count end,
 }
+NgcFarm = {Prices = {Market = function(id) return ({[2589] = 10, [4306] = 50, [2318] = 30, [3371] = 1})[id] end}}
 local function ids(t) local out = {}; for _, id in ipairs(t) do out[id] = {name = 'item ' .. id} end; return out end
 local NGC_IGNORED = {5140, 2799, 1707, 2589}           -- like the real file: different lists, same banker
 local CHLEBEK_IGNORED = {279981, 1205, 4306}
@@ -384,7 +385,7 @@ check('item count, stacks and Total = the real queue (skipped items left out)', 
     end
     value = value + 27 * 10
     assert(info.value == value and info.value == 1270, tostring(info.value))
-    assert(f.total.text:find('Total: 1270c', 1, true), f.total.text)
+    assert(f.total.text:find('AH: 1270c', 1, true) and not f.total.text:find('partial', 1, true), f.total.text)
     assert(f.status.text:find('2 items, 3 stacks to mail, 2 skipped', 1, true), f.status.text)
     M.Fill(); runFill()
     local got = attachedIds()

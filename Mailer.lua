@@ -18,7 +18,7 @@ local _, ns = ...
 --  * values per item (NgcFarm prices), a history of what went to the recipients
 --  * Finances moved to the NgcFinances module (1.0.0): Mailer records no money. The Finances button
 --    (frame and page) opens NgcFinances when it is installed; without it the button is hidden.
-local Mailer = {VERSION = '1.4.1'}
+local Mailer = {VERSION = '1.4.2'}
 ns.Mailer = Mailer
 _G.NgcFarmMailer = Mailer
 
@@ -330,6 +330,68 @@ function Mailer.ToggleSort()
 end
 function Mailer.RefillOn() return moduleDB().refill ~= false end
 local function money(c) return API and API.Money and API.Money(c) or (tostring(c) .. 'c') end
+
+-- AH and vendor prices for the Total line (1.4.2). AH: NgcFarm's own price mechanism (the source chosen
+-- in its Options, with its AH-to-AH fallback); never a vendor price in its place. Vendor: the item's
+-- sell price from item data (NgcFarm's reading of it when NgcFarm is loaded: the tooltip value on
+-- Forever, else item info). nil = no price known (never 0); 0 is a real vendor price (cannot be sold).
+local function priceLib()
+    local ns = _G.NgcFarm
+    local P = type(ns) == 'table' and type(ns.Prices) == 'table' and ns.Prices or nil
+    return P
+end
+function Mailer.UnitPrices(id)
+    local P = priceLib()
+    local ah, ahSource, vendor
+    if P and type(P.Market) == 'function' then
+        local ok, v, meta = pcall(P.Market, id)
+        if ok and type(v) == 'number' and v > 0 then
+            ah = v
+            ahSource = type(meta) == 'table' and meta.source and tostring(meta.source) or nil
+        end
+    end
+    if P and type(P.Vendor) == 'function' then             -- NgcFarm reads item data (tooltip, then item info)
+        local ok, v = pcall(P.Vendor, id)
+        if ok and type(v) == 'number' and v >= 0 then vendor = v end
+    else
+        local info = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+        if type(info) == 'function' then
+            local ok, name, _, _, _, _, _, _, _, _, _, sell = pcall(info, id)
+            if ok and name and type(sell) == 'number' and sell >= 0 then vendor = sell end
+        end
+    end
+    return ah, ahSource, vendor
+end
+-- The AH source named in tooltips: the one chosen in NgcFarm's Options (+ fallback when it is on).
+function Mailer.AHSourceName()
+    local P = priceLib()
+    if not (P and type(P.Source) == 'function') then return nil end
+    local ok, s = pcall(P.Source)
+    local name = ok and P.SOURCE_NAMES and P.SOURCE_NAMES[s] or s
+    if not name then return nil end
+    local fb = type(P.FallbackEnabled) == 'function' and select(2, pcall(P.FallbackEnabled))
+    return fb and (tostring(name) .. ', then the other AH sources') or tostring(name)
+end
+-- AH and Vendor sums of a list (the entries Fill Mail would attach; skipped ones left out):
+-- unit price x count; items without a price are counted, never added as 0.
+function Mailer.ValueSums(order)
+    local r = {ah = 0, vendor = 0, ahMissing = 0, vendorMissing = 0, items = 0, units = 0, stacks = 0, ahSources = {}}
+    local seen = {}
+    for _, e in ipairs(order or {}) do
+        if not e.skipped then
+            local n = tonumber(e.count) or 0
+            r.items = r.items + 1; r.units = r.units + n; r.stacks = r.stacks + (tonumber(e.stacks) or 0)
+            local ah, src, vendor = Mailer.UnitPrices(e.id)
+            e.ahUnit, e.vendorUnit = ah, vendor
+            if ah then
+                r.ah = r.ah + ah * n
+                if src and not seen[src] then seen[src] = true; r.ahSources[#r.ahSources + 1] = src end
+            else r.ahMissing = r.ahMissing + 1 end
+            if vendor then r.vendor = r.vendor + vendor * n else r.vendorMissing = r.vendorMissing + 1 end
+        end
+    end
+    return r
+end
 
 -- Character names: "Name" or "Name-Realm". Names may have spaces on WoW Forever ("First
 -- Surname"); realm spaces are dropped, like the game does.
@@ -784,7 +846,8 @@ function Mailer.Scan(profileId)
         return a.slot < b.slot
     end)
     return order, stacks, {locked = attached, loading = loading, value = values and total or nil, unpriced = unpriced,
-        items = items, skipped = skipped, stacks = #stacks, mode = p.mode, noneSelected = p.mode == 'selected' and next(selected) == nil}
+        items = items, skipped = skipped, stacks = #stacks, mode = p.mode, noneSelected = p.mode == 'selected' and next(selected) == nil,
+        sums = Mailer.ValueSums(order)}
 end
 
 -- How many of each item id are in the bags (all of it), and how many of those can be mailed.
@@ -953,6 +1016,8 @@ local function draftMoney()
     if GetSendMailMoney then return tonumber(GetSendMailMoney()) or 0 end
     return 0
 end
+-- Gold for the Total line: the money in the Send Mail letter, only while the mailbox is open.
+function Mailer.DraftGold() return Mailer.mailboxOpen and draftMoney() or 0 end
 local function draftCOD()
     if SendMailCODButton and try(SendMailCODButton, 'GetChecked') then return true end
     return GetSendMailCOD and (tonumber(GetSendMailCOD()) or 0) > 0 or false
@@ -1715,11 +1780,62 @@ local function textButton(parent, w, fn)
     b:SetScript('OnLeave', function() if GameTooltip then GameTooltip:Hide() end end)
     return b
 end
-local function totalText(info)
-    if not info.value then return '' end
-    local t = ('Total: %s'):format(money(info.value))
-    if info.unpriced > 0 then t = t .. (' |cff%s(%s without a price)|r'):format(DIM_HEX, plural(info.unpriced, 'item')) end
-    return t
+-- The Total line (1.4.2): "AH: x    Vendor: y    Gold: z" for the items Fill Mail would attach.
+-- A sum with items that have no price is marked partial (never counted as 0); no price at all
+-- says so. Gold = the money typed into Send Mail (attached to the letter), never added to AH / Vendor.
+local function totalParts(info, goldCopper)
+    local parts, s = {}, info and info.sums
+    if s and s.items > 0 then
+        local function part(name, sum, missing)
+            if missing >= s.items then return ('%s: |cff%sno price|r'):format(name, DIM_HEX) end
+            local t = ('%s: %s'):format(name, money(sum))
+            if missing > 0 then t = t .. (' |cff%s(partial)|r'):format(DIM_HEX) end
+            return t
+        end
+        parts[#parts + 1] = part('AH', s.ah, s.ahMissing)
+        parts[#parts + 1] = part('Vendor', s.vendor, s.vendorMissing)
+    end
+    if (tonumber(goldCopper) or 0) > 0 then parts[#parts + 1] = ('Gold: %s'):format(money(goldCopper)) end
+    return parts
+end
+Mailer.TotalParts = totalParts
+local TOTAL_SEP = '    '
+local function totalText(info, goldCopper) return table.concat(totalParts(info, goldCopper), TOTAL_SEP) end
+Mailer.TotalText = totalText
+-- Tooltip of the Total line: both sums, what is missing and where the AH prices come from.
+function Mailer.TotalTooltip(owner, info, goldCopper)
+    if not GameTooltip then return end
+    local s = info and info.sums
+    GameTooltip:SetOwner(owner, 'ANCHOR_TOP'); GameTooltip:SetText('Total')
+    if not s or s.items == 0 then
+        GameTooltip:AddLine('No items to mail.', 1, 1, 1, true)
+    else
+        GameTooltip:AddLine(('%s (%s, %s) that Fill Mail would attach: unit price x count.'):format(
+            plural(s.items, 'item'), plural(s.units, 'unit'), plural(s.stacks, 'stack')), 1, 1, 1, true)
+        GameTooltip:AddLine(' ')
+        GameTooltip:AddLine('AH: ' .. (s.ahMissing >= s.items and 'no price' or money(s.ah)), 1, .82, 0)
+        if s.ahMissing > 0 then
+            GameTooltip:AddLine(('%s without an AH price: not counted (partial sum). No vendor price is used instead.'):format(
+                plural(s.ahMissing, 'item')), 1, .5, .3, true)
+        end
+        local src = Mailer.AHSourceName()
+        GameTooltip:AddLine('AH prices: ' .. (src or 'NgcFarm price data not available'), .7, .7, .7, true)
+        if #s.ahSources > 0 then GameTooltip:AddLine('Used: ' .. table.concat(s.ahSources, ', '), .7, .7, .7, true) end
+        GameTooltip:AddLine('Before the auction house cut.', .7, .7, .7, true)
+        GameTooltip:AddLine(' ')
+        GameTooltip:AddLine('Vendor: ' .. (s.vendorMissing >= s.items and 'no price' or money(s.vendor)), 1, .82, 0)
+        if s.vendorMissing > 0 then
+            GameTooltip:AddLine(('%s without a vendor price (item data not loaded yet?): not counted (partial sum).'):format(
+                plural(s.vendorMissing, 'item')), 1, .5, .3, true)
+        end
+        GameTooltip:AddLine('Vendor prices: the item\'s sell price from item data.', .7, .7, .7, true)
+    end
+    if (tonumber(goldCopper) or 0) > 0 then
+        GameTooltip:AddLine(' ')
+        GameTooltip:AddLine('Gold: ' .. money(goldCopper), 1, .82, 0)
+        GameTooltip:AddLine('Money attached to the letter in Send Mail. Not part of AH or Vendor.', .7, .7, .7, true)
+    end
+    GameTooltip:Show()
 end
 local function paintSort(b)
     if Mailer.HasValues() then
@@ -2238,6 +2354,15 @@ function Mailer.MailboxFrame()
     f.status = label(b, '', 12, -4, 200, 12); try(f.status, 'SetTextColor', T.dim[1], T.dim[2], T.dim[3])
     try(f.status, 'SetHeight', 28); try(f.status, 'SetWordWrap', true)
     f.total = label(b, '', 12, -34, 200, 12); try(f.total, 'SetWordWrap', false)
+    f.totalLines = {f.total}
+    for i = 2, 3 do
+        local l = label(b, '', 12, -34, 200, 12); try(l, 'SetWordWrap', false); l:Hide()
+        f.totalLines[i] = l
+    end
+    f.totalHit = CreateFrame('Frame', nil, b)                  -- hover: what the sums contain
+    try(f.totalHit, 'EnableMouse', true)
+    f.totalHit:SetScript('OnEnter', function(self) Mailer.TotalTooltip(self, f.totalInfo, Mailer.DraftGold()) end)
+    f.totalHit:SetScript('OnLeave', hideTip)
     f.sort = textButton(b, 90, function() Mailer.ToggleSort() end)
     f.sep = b:CreateTexture(nil, 'ARTWORK'); try(f.sep, 'SetColorTexture', T.line[1], T.line[2], T.line[3], 1)
     f.collectAll = button(b, 'Collect All', 0, 0, 90, function() Mailer.CollectAllClicked(); Mailer.RefreshFrame() end)
@@ -2285,6 +2410,52 @@ local function measure(fs)
     local v = tonumber((try(fs, 'GetUnboundedStringWidth'))) or tonumber((try(fs, 'GetStringWidth')))
     if v and v > 0 then return math.ceil(v) end
 end
+-- The Total line(s): segments (AH, Vendor, Gold) packed left of "Sort: value"; a segment that does
+-- not fit goes to the next line (up to 3). Returns the extra height over the one-line panel.
+local TOTAL_LINE_H = 14
+function Mailer.PlaceTotals(f, w)
+    local parts = f.view == 'items' and f.totalParts or {}
+    local sortW = 0
+    if f.sort and f.sort:IsShown() then
+        sortW = (measure(f.sort.text) or 62)
+    end
+    local avail = math.max(60, (w - 12) - (sortW > 0 and sortW + 10 or 0) - 12)
+    local function width(text)
+        local fs = f.totalLines[1]
+        local keep = try(fs, 'GetText')
+        try(fs, 'SetText', text)
+        local m = measure(fs)
+        try(fs, 'SetText', keep)
+        if m then return m end
+        local plain = text:gsub('|c%x%x%x%x%x%x%x%x', ''):gsub('|r', ''):gsub('|T.-|t', '  ')
+        return #plain * 6
+    end
+    local lines, cur = {}, nil
+    for _, part in ipairs(parts) do
+        local cand = cur and (cur .. TOTAL_SEP .. part) or part
+        if cur and width(cand) > avail and #lines < 2 then
+            lines[#lines + 1] = cur; cur = part
+        else cur = cand end
+    end
+    if cur then lines[#lines + 1] = cur end
+    local widest = 0
+    for i, l in ipairs(f.totalLines) do
+        place(l, 'TOPLEFT', 12, -34 - (i - 1) * TOTAL_LINE_H)
+        try(l, 'SetWidth', avail)
+        if lines[i] and f.view == 'items' then
+            l:SetText(lines[i]); l:Show()
+            widest = math.max(widest, math.min(avail, width(lines[i])))
+        else l:SetText(''); l:Hide() end
+    end
+    local n = math.max(1, #lines)
+    f.totalRows = n
+    if f.totalHit then
+        place(f.totalHit, 'TOPLEFT', 10, -32)
+        f.totalHit:SetSize(math.max(1, widest + 4), n * TOTAL_LINE_H + 2)
+        if #lines > 0 and f.view == 'items' then f.totalHit:Show() else f.totalHit:Hide() end
+    end
+    return (n - 1) * TOTAL_LINE_H
+end
 -- Widths of the Collect buttons (wide enough for every text they show: Collect All, Stop,
 -- Stopping...) and of the Gold only switch and its label (one line, never cut).
 local function bottomWidths(f)
@@ -2314,9 +2485,10 @@ local function layoutBottom(f, w)
     local y = 0
     place(b, 'BOTTOMLEFT', f, 'BOTTOMLEFT', 0, 0)
     try(f.status, 'SetWidth', w - 24); try(f.status, 'SetHeight', 28)
-    place(f.total, 'TOPLEFT', 12, -34); try(f.total, 'SetWidth', w - 124)
     place(f.sort, 'TOPLEFT', w - 102, -32)
-    place(f.sep, 'TOPLEFT', 12, -52); f.sep:SetSize(w - 24, 1)
+    -- Total: AH / Vendor / Gold, left of "Sort: value"; as many lines as the text needs (never cut)
+    local extra = Mailer.PlaceTotals(f, w)
+    place(f.sep, 'TOPLEFT', 12, -52 - extra); f.sep:SetSize(w - 24, 1)
     -- Collect All | Collect from Alts | [switch] Gold only: one centred row. Widths come from the
     -- client's own text measure (fonts and UI scale differ); the switch and its label are one unit
     -- that never shrinks: without room it moves, whole, to a row of its own below the buttons.
@@ -2326,14 +2498,15 @@ local function layoutBottom(f, w)
     local buttons = allW + GAP + altsW
     local wrap = buttons + SW_GAP + switchW > w - 12
     local x = math.max(6, math.floor((w - (wrap and buttons or buttons + SW_GAP + switchW)) / 2))
-    place(f.collectAll, 'TOPLEFT', x, -60); f.collectAll:SetWidth(allW)
-    place(f.collectAlts, 'TOPLEFT', x + allW + GAP, -60); f.collectAlts:SetWidth(altsW)
-    local sx, sy = x + buttons + SW_GAP, -62
+    place(f.collectAll, 'TOPLEFT', x, -60 - extra); f.collectAll:SetWidth(allW)
+    place(f.collectAlts, 'TOPLEFT', x + allW + GAP, -60 - extra); f.collectAlts:SetWidth(altsW)
+    local sx, sy = x + buttons + SW_GAP, -62 - extra
+    y = extra
     if wrap then
-        sx, sy = math.max(6, math.floor((w - switchW) / 2)), -90
-        y = SWITCH_ROW_H
-        bh = bh + y
+        sx, sy = math.max(6, math.floor((w - switchW) / 2)), -90 - extra
+        y = extra + SWITCH_ROW_H
     end
+    bh = bh + y
     f.goldWrapped = wrap
     place(f.gold, 'TOPLEFT', sx, sy)
     place(f.goldLabel, 'LEFT', f.gold, 'RIGHT', LBL_GAP, 0); try(f.goldLabel, 'SetWidth', lw)
@@ -2346,6 +2519,16 @@ local function layoutBottom(f, w)
     place(f.profile, 'TOPLEFT', x + toW + 4, -94 - y); f.profile:Fit(ddW)
     place(f.fill, 'TOPLEFT', math.floor((w - 130) / 2), -122 - y)
     return bh
+end
+-- New Total segments: placed again; when the number of lines changes the panel height changes,
+-- so the whole frame is laid out again (rare: a new price, Gold typed in, the window resized).
+function Mailer.SetTotals(f, parts)
+    f.totalParts = parts
+    local rows = f.totalRows
+    local w = f.contentW or f.w or 300
+    local extra = Mailer.PlaceTotals(f, w)
+    if rows ~= nil and f.totalRows ~= rows then Mailer.Layout() end
+    return extra
 end
 function Mailer.Layout()
     local f, MF = Mailer.frame, _G.MailFrame
@@ -2489,7 +2672,10 @@ function Mailer.RefreshFrame()
     Mailer.PaintMenu()
     paintTab(f.tabFinance, false); showFinances(f.tabFinance)
     local items = f.view == 'items'
-    if items then f.total:Show() else f.total:Hide(); f.sort:Hide() end
+    if not items then
+        f.sort:Hide()
+        Mailer.SetTotals(f, {})                                   -- no Total here: one-line panel
+    end
     paintTab(f.tabInbox, f.view == 'inbox')
     if f.view == 'inbox' then
         paintTab(f.tabItems, false); paintTab(f.tabIgnored, false)
@@ -2521,8 +2707,9 @@ function Mailer.RefreshFrame()
         if info.loading > 0 then summary = summary .. ', loading item data…' end
         if info.noneSelected then summary = SELECT_HINT end
         f.status:SetText(cs.progress or Mailer.message or summary)
-        f.total:SetText(totalText(info))
         paintSort(f.sort)
+        f.totalInfo = info
+        Mailer.SetTotals(f, totalParts(info, Mailer.DraftGold()))
     else
         f.rules:Paint(p)
         if mode == 'selected' then
@@ -2702,6 +2889,12 @@ function Mailer.Build(page, api)
     page.itemsList.host = 'page'
     page.itemsTotal = label(items, '', 22, -(40 + ROW * 16), 480, 13)
     page.itemsSort = textButton(items, 90, function() Mailer.ToggleSort() end)
+    try(page.itemsTotal, 'SetWordWrap', false)
+    page.itemsTotalHit = CreateFrame('Frame', nil, items)
+    try(page.itemsTotalHit, 'EnableMouse', true)
+    page.itemsTotalHit:SetPoint('TOPLEFT', 20, -(38 + ROW * 16)); page.itemsTotalHit:SetSize(480, 18)
+    page.itemsTotalHit:SetScript('OnEnter', function(self) Mailer.TotalTooltip(self, page.itemsInfo, Mailer.DraftGold()) end)
+    page.itemsTotalHit:SetScript('OnLeave', hideTip)
     place(page.itemsSort, 'TOPLEFT', 538, -(40 + ROW * 16))
     items:Hide()
 
@@ -3049,7 +3242,8 @@ function Mailer.Refresh(force)
         page.itemsHint:SetText(('What Fill Mail would send to %s (%s). Click an item to skip it for now.%s'):format(label_,
             mode == 'selected' and 'Selected items only' or 'All except ignored', skipped))
         page.itemsList:SetData(items, 'items', info.noneSelected and SELECT_HINT or 'No mailable items in your bags.')
-        page.itemsTotal:SetText(totalText(info))
+        page.itemsInfo = info
+        page.itemsTotal:SetText(totalText(info, Mailer.DraftGold()))
         paintSort(page.itemsSort)
     elseif view == 'ignored' then
         if mode == 'selected' then

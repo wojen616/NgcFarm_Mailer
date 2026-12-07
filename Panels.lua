@@ -270,6 +270,15 @@ function Mailer.InstallMailHooks()
         end
     end
     Mailer.FavoritesButton()
+    -- Gold typed into the letter shows as "Gold" next to the Total (presentation only).
+    for _, name in ipairs({'SendMailMoneyGold', 'SendMailMoneySilver', 'SendMailMoneyCopper'}) do
+        local e = _G[name]
+        if type(e) == 'table' and type(e.HookScript) == 'function' then
+            pcall(e.HookScript, e, 'OnTextChanged', function()
+                if Mailer.frame and Mailer.frame:IsShown() and Mailer.RefreshFrame then Mailer.RefreshFrame() end
+            end)
+        end
+    end
 end
 
 -- The favorites button: right of the recipient box in Send Mail. A pick only fills in the name.

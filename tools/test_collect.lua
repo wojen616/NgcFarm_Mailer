@@ -725,5 +725,74 @@ check('bottom row: Gold only switch and label on one line, never overlapped; wra
     assert(f.bottom.h == M.BOTTOM_H)
 end)
 
+check('Total: AH and Vendor sums (unit price x count, many stacks), missing AH never filled with vendor, Gold apart', function()
+    local market = {[2589] = 10, [4306] = 50, [2318] = 30}        -- Silverleaf, Empty Vial: no AH price
+    NgcFarm = {Prices = {
+        Market = function(id) local u = market[id]; return u, u and {source = 'Auctionator'} or 'no-market-price' end,
+        Vendor = function(id) if id == 3371 then return nil end return 5 end,     -- Empty Vial: item data not loaded
+        Source = function() return 'auctionator' end, SOURCE_NAMES = {auctionator = 'Auctionator'},
+        FallbackEnabled = function() return true end}}
+    -- many stacks: Linen 20 + 7 = 27 units -> 270c AH, 135c vendor
+    local sums = M.ValueSums({{id = 2589, count = 27, stacks = 2}, {id = 4306, count = 20, stacks = 1}})
+    assert(sums.ah == 270 + 1000 and sums.vendor == 135 + 100 and sums.ahMissing == 0 and sums.vendorMissing == 0, sums.ah .. ' ' .. sums.vendor)
+    assert(sums.units == 47 and sums.stacks == 3 and sums.items == 2)
+    -- a missing AH price: not counted, not replaced by the vendor price; marked partial
+    sums = M.ValueSums({{id = 2589, count = 27, stacks = 2}, {id = 765, count = 18, stacks = 1}, {id = 3371, count = 10, stacks = 1}})
+    assert(sums.ah == 270 and sums.ahMissing == 2, 'Silverleaf and Vial without AH: ' .. sums.ah)
+    assert(sums.vendor == 135 + 90 and sums.vendorMissing == 1, 'Vial without vendor price: ' .. sums.vendor)
+    local parts = M.TotalParts({sums = sums}, 0)
+    assert(#parts == 2 and parts[1]:find('^AH: 270c') and parts[1]:find('(partial)', 1, true), parts[1])
+    assert(parts[2]:find('^Vendor: 225c') and parts[2]:find('(partial)', 1, true), parts[2])
+    -- skipped items are left out (same set as Fill Mail)
+    sums = M.ValueSums({{id = 2589, count = 27, stacks = 2}, {id = 4306, count = 20, stacks = 1, skipped = true}})
+    assert(sums.ah == 270 and sums.items == 1)
+    -- nothing priced: says so, never "0c"
+    sums = M.ValueSums({{id = 765, count = 18, stacks = 1}})
+    parts = M.TotalParts({sums = sums}, 0)
+    assert(parts[1]:find('no price', 1, true) and not parts[1]:find('0c', 1, true), parts[1])
+    -- empty list: no sums; Gold alone when the letter has money
+    sums = M.ValueSums({})
+    assert(#M.TotalParts({sums = sums}, 0) == 0, 'empty list: nothing shown')
+    parts = M.TotalParts({sums = sums}, 5000)
+    assert(#parts == 1 and parts[1] == 'Gold: 5000c', parts[1])
+    -- the frame: real bags, Gold from the letter, never added to AH / Vendor
+    event('MAIL_SHOW'); M.ShowFrame(); f.view = 'items'
+    SendMailMoney.copper = 12345
+    M.RefreshFrame()
+    local info = f.totalInfo
+    assert(info and info.sums.items > 0, 'sums of the Items list')
+    local text = ''
+    for _, l in ipairs(f.totalLines) do if l.shown and l.text then text = text .. l.text .. '|' end end
+    assert(text:find('AH: ' .. info.sums.ah .. 'c', 1, true) and text:find('Vendor: ', 1, true), text)
+    assert(text:find('Gold: 12345c', 1, true), 'Gold apart: ' .. text)
+    assert(info.sums.ah < 12345, 'gold not in AH')
+    -- tooltip: unpriced count and the AH source
+    GameTooltip.lines = {}
+    f.totalHit.scripts.OnEnter(f.totalHit)
+    local tip = table.concat(GameTooltip.lines, '\n')
+    assert(tip:find('without an AH price', 1, true) and tip:find('Auctionator', 1, true), tip)
+    assert(tip:find('Gold: 12345c', 1, true) and tip:find('Not part of AH or Vendor', 1, true), tip)
+    SendMailMoney.copper = 0
+    -- layout: one line beside "Sort: value" when it fits; a narrow window or wider text: more lines, never over Sort
+    market[765], market[3371] = 20, 3                              -- everything priced: short text
+    NgcFarm.Prices.Vendor = function() return 5 end
+    MailFrame:SetSize(338, 424); M.Layout(); M.RefreshFrame()
+    assert(f.totalRows == 1 and f.bottom.h == M.BOTTOM_H, 'one line at the default width: ' .. tostring(f.totalRows) .. ' ' .. tostring(f.bottom.h) .. ' ' .. tostring(f.totalLines[1].text) .. ' | ' .. tostring(f.totalLines[2].text) .. ' sort ' .. tostring(f.sort.shown))
+    local sortLeft = f.sort.point[2]
+    assert(f.totalLines[1].point[2] + f.totalLines[1].w <= f.w - 12, 'inside the frame')
+    f.totalLines[1].GetUnboundedStringWidth = function(self) return #(self.text or '') * 12 end   -- a wide font
+    M.Layout(); M.RefreshFrame()
+    assert(f.totalRows >= 2, 'wide text: two lines (' .. tostring(f.totalRows) .. ')')
+    assert(f.bottom.h >= M.BOTTOM_H + 14, 'the panel grows by a line')
+    assert(f.totalLines[2].shown and f.totalLines[2].point[3] < f.totalLines[1].point[3], 'second line below the first')
+    assert(f.sep.point[3] <= -52 - 14 and f.collectAll.point[3] <= -60 - 14, 'rows below move down')
+    local sortTextW = 62
+    assert(12 + f.totalLines[1].w <= f.w - 12 - sortTextW, 'lines end before Sort: value')
+    f.totalLines[1].GetUnboundedStringWidth = nil
+    MailFrame:SetSize(338, 424); M.Layout(); M.RefreshFrame()
+    assert(f.totalRows == 1 and f.bottom.h == M.BOTTOM_H, 'back to one line')
+    NgcFarm = nil
+end)
+
 if failed > 0 then error(failed .. ' test(s) failed') end
 print('all tests passed')
