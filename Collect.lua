@@ -146,16 +146,13 @@ function Mailer.CollectTooltip(mode)
     local s = Mailer.InboxSummary(mode)
     local lines = {}
     if mode == 'alts' then
-        lines[1] = 'Items and gold from mail sent by your other characters (My characters).'
-        if s.goldOnly then lines[1] = 'Gold from mail sent by your other characters (My characters). Items stay.' end
+        lines[1] = 'Items and gold from your other characters.'
+        if s.goldOnly then lines[1] = 'Gold from your other characters. Items stay.' end
     else
-        lines[1] = 'Items and gold from every mail that can be collected.'
-        if s.goldOnly then lines[1] = 'Gold from every mail with money. Items stay in the mailbox.' end
+        lines[1] = 'Items and gold from every mail.'
+        if s.goldOnly then lines[1] = 'Gold only. Items stay in the mailbox.' end
     end
     local sum = {Mailer.SummaryLine(s)}
-    if not s.goldOnly and s.mails > 0 then
-        sum[2] = ('Items = units (stack sizes added up): %d in %s.'):format(s.units, plural(s.stacks, 'stack'))
-    end
     local sk = skippedText(s.skipped)
     local notes = {}
     if sk ~= '' then notes[#notes + 1] = 'Never collected or counted: ' .. sk .. '.' end
@@ -163,7 +160,7 @@ function Mailer.CollectTooltip(mode)
     if mode == 'alts' then
         local n = Mailer.AltCount()
         notes[#notes + 1] = n == 0 and 'No other characters on My characters yet.'
-            or ('%s on My characters. A character is added when you log in to it with the addon.'):format(plural(n, 'other character'))
+            or ('%s on My characters (added at login).'):format(plural(n, 'other character'))
     end
     return lines, sum, notes, s
 end

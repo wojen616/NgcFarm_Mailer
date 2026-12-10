@@ -343,7 +343,7 @@ check('summary before collecting: messages, units (and stacks), gold; COD / GM a
     assert(s.mails == 3 and s.units == 32 and s.stacks == 3 and s.gold == 1250 and s.skipped.cod == 1 and s.skipped.gm == 1)
     assert(M.SummaryLine(s) == '3 messages · 32 items · 12s 50c', M.SummaryLine(s))
     local lines, sum, notes = M.CollectTooltip('all')
-    assert(sum[2] == 'Items = units (stack sizes added up): 32 in 3 stacks.', sum[2])
+    assert(#sum == 1, '1.5: the summary line only (it already counts the items)')
     assert(table.concat(notes, '|'):find('1 COD message, 1 GM message', 1, true))
     M.inboxReady = false
     local saved = inbox; inbox = {}
@@ -770,8 +770,16 @@ check('Total: AH and Vendor sums (unit price x count, many stacks), missing AH n
     GameTooltip.lines = {}
     f.totalHit.scripts.OnEnter(f.totalHit)
     local tip = table.concat(GameTooltip.lines, '\n')
-    assert(tip:find('without an AH price', 1, true) and tip:find('Auctionator', 1, true), tip)
-    assert(tip:find('Gold: 12345c', 1, true) and tip:find('Not part of AH or Vendor', 1, true), tip)
+    -- 1.5: sums and missing prices at once; sources under Shift.
+    assert(tip:find('without AH price', 1, true) and tip:find('Gold: 12345c', 1, true) and tip:find('Shift: details', 1, true), tip)
+    assert(not tip:find('Auctionator', 1, true), tip)
+    IsShiftKeyDown = function() return true end
+    GameTooltip.lines = {}
+    f.totalHit.scripts.OnEnter(f.totalHit)
+    IsShiftKeyDown = nil
+    tip = table.concat(GameTooltip.lines, '\n')
+    assert(tip:find('without AH price', 1, true) and tip:find('Auctionator', 1, true), tip)
+    assert(tip:find('Gold: 12345c', 1, true) and tip:find('not part of AH or Vendor', 1, true) and not tip:find('Shift: details', 1, true), tip)
     SendMailMoney.copper = 0
     -- layout: one line beside "Sort: value" when it fits; a narrow window or wider text: more lines, never over Sort
     market[765], market[3371] = 20, 3                              -- everything priced: short text

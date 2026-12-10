@@ -1,5 +1,13 @@
 # NgcFarm Mailer changelog
 
+## 1.5.0 — Shorter tooltips (2026-12-10)
+- **Total**: items and stacks, AH, Vendor, Gold and missing prices at once; units, price sources,
+  "before the AH cut" and what Gold means **under Shift** ("Shift: details"; Shift redraws it).
+- **Collect All / from Alts**: what it collects and the summary at once; skipped mail (COD, GM),
+  mail still on the server, My characters and "COD is never paid" under Shift. The units line is
+  gone (the summary already counts items).
+- Shorter: Stop, + / - (Add to selected / ignored), Sort, Finances.
+
 ## 1.4.2 — Total with AH, Vendor and Gold (2026-12-07)
 - The Items **Total** line shows two sums for the same items as before (what Fill Mail would attach,
   skipped items left out): **AH** and **Vendor**, each unit price x count. AH prices come from

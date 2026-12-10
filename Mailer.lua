@@ -18,7 +18,7 @@ local _, ns = ...
 --  * values per item (NgcFarm prices), a history of what went to the recipients
 --  * Finances moved to the NgcFinances module (1.0.0): Mailer records no money. The Finances button
 --    (frame and page) opens NgcFinances when it is installed; without it the button is hidden.
-local Mailer = {VERSION = '1.4.2'}
+local Mailer = {VERSION = '1.5.0'}
 ns.Mailer = Mailer
 _G.NgcFarmMailer = Mailer
 
@@ -44,6 +44,24 @@ local function theme() return ui().THEME or DEFAULT_THEME end
 local function gold() return ui().GOLD or theme().accent or DEFAULT_THEME.accent end
 local function trim(s) return type(s) == 'string' and (s:gsub('^%s+', ''):gsub('%s+$', '')) or '' end
 local function plural(n, word) return ('%d %s%s'):format(n, word, n == 1 and '' or 's') end
+-- 1.5: details under Shift. A tooltip with hidden details ends with a grey "Shift: details" line
+-- and is drawn again when Shift is pressed or released while it is open.
+local SHIFT_HINT = 'Shift: details'
+local function shiftDown() return type(IsShiftKeyDown) == 'function' and IsShiftKeyDown() and true or false end
+Mailer.ShiftDown = shiftDown
+function Mailer.ShiftHint(owner, again)
+    if GameTooltip then GameTooltip:AddLine(SHIFT_HINT, .58, .58, .6) end
+    Mailer.tipAgain = {owner, again}
+end
+do
+    local f = CreateFrame('Frame')
+    pcall(f.RegisterEvent, f, 'MODIFIER_STATE_CHANGED')
+    f:SetScript('OnEvent', function(_, _, key)
+        if type(key) == 'string' and not key:find('SHIFT') then return end
+        local t = Mailer.tipAgain
+        if t and GameTooltip and type(GameTooltip.IsOwned) == 'function' and GameTooltip:IsOwned(t[1]) then t[2]() end
+    end)
+end
 -- Short money for list rows: "12g 34s", "5s 20c", "80c".
 local function shortMoney(c)
     if type(c) ~= 'number' then return '|cff8f8f94—|r' end
@@ -1446,11 +1464,9 @@ local PICTO = 22                                   -- width of the + / - click a
 -- The tooltip of + / -: what it does, or (inactive) that the item is already there.
 function Mailer.ListTip(which, active)
     if which == 'selected' then
-        return 'Add to selected', active and 'Saved for this recipient. Takes it off Ignored; the send mode stays.'
-            or 'Already on Selected for this recipient.'
+        return 'Add to selected', active and 'For this recipient; off Ignored.' or 'Already on Selected.'
     end
-    return 'Add to ignored', active and 'Saved for this recipient. Takes it off Selected; the send mode stays.'
-        or 'Already on Ignored for this recipient.'
+    return 'Add to ignored', active and 'For this recipient; off Selected.' or 'Already on Ignored.'
 end
 -- A small + or - drawn with two / one bars (no font glyph needed), in a row-high click area.
 local function pictogram(r, which, rgb)
@@ -1774,7 +1790,7 @@ local function textButton(parent, w, fn)
     b:SetScript('OnEnter', function(self)
         if not GameTooltip then return end
         GameTooltip:SetOwner(self, 'ANCHOR_RIGHT'); GameTooltip:SetText('Sort the list')
-        GameTooltip:AddLine('By value (most valuable first; Fill Mail takes them in this order) or by name.', 1, 1, 1, true)
+        GameTooltip:AddLine('By value (Fill Mail order) or by name.', 1, 1, 1, true)
         GameTooltip:Show()
     end)
     b:SetScript('OnLeave', function() if GameTooltip then GameTooltip:Hide() end end)
@@ -1803,37 +1819,34 @@ local TOTAL_SEP = '    '
 local function totalText(info, goldCopper) return table.concat(totalParts(info, goldCopper), TOTAL_SEP) end
 Mailer.TotalText = totalText
 -- Tooltip of the Total line: both sums, what is missing and where the AH prices come from.
+-- 1.5: the sums at once; where the prices come from under Shift.
 function Mailer.TotalTooltip(owner, info, goldCopper)
     if not GameTooltip then return end
     local s = info and info.sums
+    local more = shiftDown()
     GameTooltip:SetOwner(owner, 'ANCHOR_TOP'); GameTooltip:SetText('Total')
+    local gold = (tonumber(goldCopper) or 0) > 0
     if not s or s.items == 0 then
         GameTooltip:AddLine('No items to mail.', 1, 1, 1, true)
     else
-        GameTooltip:AddLine(('%s (%s, %s) that Fill Mail would attach: unit price x count.'):format(
-            plural(s.items, 'item'), plural(s.units, 'unit'), plural(s.stacks, 'stack')), 1, 1, 1, true)
-        GameTooltip:AddLine(' ')
+        GameTooltip:AddLine(('%s, %s (what Fill Mail attaches)'):format(plural(s.items, 'item'), plural(s.stacks, 'stack')), 1, 1, 1, true)
         GameTooltip:AddLine('AH: ' .. (s.ahMissing >= s.items and 'no price' or money(s.ah)), 1, .82, 0)
-        if s.ahMissing > 0 then
-            GameTooltip:AddLine(('%s without an AH price: not counted (partial sum). No vendor price is used instead.'):format(
-                plural(s.ahMissing, 'item')), 1, .5, .3, true)
-        end
-        local src = Mailer.AHSourceName()
-        GameTooltip:AddLine('AH prices: ' .. (src or 'NgcFarm price data not available'), .7, .7, .7, true)
-        if #s.ahSources > 0 then GameTooltip:AddLine('Used: ' .. table.concat(s.ahSources, ', '), .7, .7, .7, true) end
-        GameTooltip:AddLine('Before the auction house cut.', .7, .7, .7, true)
-        GameTooltip:AddLine(' ')
+        if s.ahMissing > 0 then GameTooltip:AddLine(('%s without AH price: not counted.'):format(plural(s.ahMissing, 'item')), 1, .5, .3, true) end
         GameTooltip:AddLine('Vendor: ' .. (s.vendorMissing >= s.items and 'no price' or money(s.vendor)), 1, .82, 0)
-        if s.vendorMissing > 0 then
-            GameTooltip:AddLine(('%s without a vendor price (item data not loaded yet?): not counted (partial sum).'):format(
-                plural(s.vendorMissing, 'item')), 1, .5, .3, true)
-        end
-        GameTooltip:AddLine('Vendor prices: the item\'s sell price from item data.', .7, .7, .7, true)
+        if s.vendorMissing > 0 then GameTooltip:AddLine(('%s without vendor price: not counted.'):format(plural(s.vendorMissing, 'item')), 1, .5, .3, true) end
     end
-    if (tonumber(goldCopper) or 0) > 0 then
-        GameTooltip:AddLine(' ')
-        GameTooltip:AddLine('Gold: ' .. money(goldCopper), 1, .82, 0)
-        GameTooltip:AddLine('Money attached to the letter in Send Mail. Not part of AH or Vendor.', .7, .7, .7, true)
+    if gold then GameTooltip:AddLine('Gold: ' .. money(goldCopper), 1, .82, 0) end
+    if more then
+        if s and s.items > 0 then
+            GameTooltip:AddLine(plural(s.units, 'unit') .. '; unit price x count.', .7, .7, .7, true)
+            local src = Mailer.AHSourceName()
+            GameTooltip:AddLine('AH: ' .. (src or 'NgcFarm price data not available') .. (#s.ahSources > 0 and (' (' .. table.concat(s.ahSources, ', ') .. ')') or '')
+                .. ', before the AH cut.', .7, .7, .7, true)
+            GameTooltip:AddLine('Vendor: the item\'s sell price.', .7, .7, .7, true)
+        end
+        if gold then GameTooltip:AddLine('Gold: money on the letter, not part of AH or Vendor.', .7, .7, .7, true) end
+    elseif (s and s.items > 0) or gold then
+        Mailer.ShiftHint(owner, function() Mailer.TotalTooltip(owner, info, goldCopper) end)
     end
     GameTooltip:Show()
 end
@@ -1905,7 +1918,7 @@ function Mailer.CollectTip(self, mode)
     if collecting() then
         if mode == 'all' then
             GameTooltip:SetText(Mailer.CollectStopping() and 'Stopping…' or 'Stop')
-            GameTooltip:AddLine('No new request; the one already sent finishes, then the result is shown.', 1, 1, 1, true)
+            GameTooltip:AddLine('Finishes the current request, then stops.', 1, 1, 1, true)
         else
             GameTooltip:SetText('Collect from Alts')
             GameTooltip:AddLine('Waits until the current collection is done.', 1, 1, 1, true)
@@ -1921,8 +1934,12 @@ function Mailer.CollectTip(self, mode)
     for i, l in ipairs(sum) do
         if i == 1 then GameTooltip:AddLine(l, 1, .82, .4, true) else GameTooltip:AddLine(l, .85, .85, .85, true) end
     end
-    for _, l in ipairs(notes) do GameTooltip:AddLine(l, .58, .58, .6, true) end
-    GameTooltip:AddLine('COD mail is never paid; no mail is deleted.', .58, .58, .6, true)
+    if shiftDown() then
+        for _, l in ipairs(notes) do GameTooltip:AddLine(l, .58, .58, .6, true) end
+        GameTooltip:AddLine('COD mail is never paid; no mail is deleted.', .58, .58, .6, true)
+    else
+        Mailer.ShiftHint(self, function() Mailer.CollectTip(self, mode) end)
+    end
     GameTooltip:Show()
 end
 
@@ -1942,7 +1959,7 @@ local function finTip(b)
         if not GameTooltip then return end
         GameTooltip:SetOwner(self, 'ANCHOR_TOP'); GameTooltip:ClearLines()
         GameTooltip:AddLine('NgcFinances', 1, .82, .4)
-        GameTooltip:AddLine('Account gold, income and expenses: opens the NgcFinances window.', .85, .85, .85, true)
+        GameTooltip:AddLine('Opens account gold, income and expenses.', .85, .85, .85, true)
         GameTooltip:Show()
     end)
     b:SetScript('OnLeave', function() if GameTooltip then GameTooltip:Hide() end end)
