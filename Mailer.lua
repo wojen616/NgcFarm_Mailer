@@ -18,7 +18,7 @@ local _, ns = ...
 --  * values per item (NgcFarm prices), a history of what went to the recipients
 --  * Finances moved to the NgcFinances module (1.0.0): Mailer records no money. The Finances button
 --    (frame and page) opens NgcFinances when it is installed; without it the button is hidden.
-local Mailer = {VERSION = '1.5.0'}
+local Mailer = {VERSION = '1.5.1'}
 ns.Mailer = Mailer
 _G.NgcFarmMailer = Mailer
 
@@ -1958,7 +1958,7 @@ local function finTip(b)
     b:SetScript('OnEnter', function(self)
         if not GameTooltip then return end
         GameTooltip:SetOwner(self, 'ANCHOR_TOP'); GameTooltip:ClearLines()
-        GameTooltip:AddLine('NgcFinances', 1, .82, .4)
+        GameTooltip:AddLine('NgcFarm Finances', 1, .82, .4)
         GameTooltip:AddLine('Opens account gold, income and expenses.', .85, .85, .85, true)
         GameTooltip:Show()
     end)

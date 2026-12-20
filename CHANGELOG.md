@@ -1,5 +1,11 @@
 # NgcFarm Mailer changelog
 
+## 1.5.1 — NgcFarm Finances name (2026-12-20)
+- The finances module is now called **NgcFarm Finances** (folder `NgcFarm_Finances`, 1.3.0): the
+  Finances button tooltip and the TOC note use the new name. Nothing else changes (it is found
+  through `NgcFinancesAPI`, as before).
+- MIT license (LICENSE) and a GitHub release built for every commit on main.
+
 ## 1.5.0 — Shorter tooltips (2026-12-10)
 - **Total**: items and stacks, AH, Vendor, Gold and missing prices at once; units, price sources,
   "before the AH cut" and what Gold means **under Shift** ("Shift: details"; Shift redraws it).

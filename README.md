@@ -24,7 +24,7 @@ sidebar under **Modules**; values need NgcFarm with `NgcFarmAPI.ItemValue` (API 
    window, the second the mailbox — or the NgcFarm tab); the mailbox closing or logging out does not.
    **Reset position** (Mailer → Options) puts it back beside the mail window; after a resolution or
    UI scale change it is kept on the screen.
-3. Frame layout: tabs **Items / Ignored (n)** or **Selected (n)** (and **Finances**, which opens the NgcFinances window when that module is installed), the tab's content, and a fixed panel at the
+3. Frame layout: tabs **Items / Ignored (n)** or **Selected (n)** (and **Finances**, which opens the NgcFarm Finances window when that module is installed), the tab's content, and a fixed panel at the
    bottom: item and stack count, Total and Sort (Items), **Collect All**, **Collect from Alts** and the **Gold only** switch,
    **To:** with the recipient profile ("Banker — Ada Bank"; the full text in the tooltip), **Fill Mail**.
    Each mailbox visit starts with the default profile; your pick stays while the mailbox is open,
@@ -116,7 +116,7 @@ Mailer settings, for the recipient picked at "To:" (a drag there is not a click)
 The module page has **Mailer** (Recipients, options), **Items** and **Ignored** (for the profile
 selected under Recipients), **History** (mail sent to your recipients from all characters, per day;
 a click on a day lists its mails; the red x deletes a day or a mail, both ask twice) and, with the
-NgcFinances module installed, a **Finances** button that opens its window.
+NgcFarm Finances module installed, a **Finances** button that opens its window.
 
 `/ngcmailer` prints who Mailer thinks is logged in and the character key it uses; `/ngcmailer senders`
 lists the senders in the open mailbox as the game writes them and whether they are on My characters.
@@ -128,7 +128,7 @@ order, default, nextId, migrated}`, `frameOpen` (1.3, read once), `windows["Firs
 `sendRules = {list = {{id, enabled, kind, itemID | classID, subclassID, to = {name, realm}, keep}}, nextId}`,
 `expiryHighlight`, `sort`, `refill`, `goldOnly`,
 `history` (last 1000 mails to a recipient: time, from, to, profile, stacks, items, value, gold),
-`finance` only on accounts that used Mailer before 1.0.0, until NgcFinances imports it (it then removes
+`finance` only on accounts that used Mailer before 1.0.0, until NgcFarm Finances imports it (it then removes
 it and leaves `financeMoved`). `chars["Name-Realm"] = {banker, ignored}` is the pre-0.9.0 per-character data,
 kept untouched after the migration. Never saved: bags, mail, the profile picked at the open mailbox,
 a running Fill Mail or collection.
@@ -144,13 +144,13 @@ together. Each merged character is remembered in `recipients.migrated`: a profil
 rename later is never recreated from old data, also when an older Mailer writes per-character data
 again. The old data is not deleted.
 
-## Finances (moved to NgcFinances in 1.0.0)
+## Finances (moved to NgcFarm Finances in 1.0.0)
 
 Mailer no longer records money. Account gold, income, expenses, Auction House mail, transfers between
-your characters and the savings goal are in the separate **NgcFinances** module (its own window,
+your characters and the savings goal are in the separate **NgcFarm Finances** module (its own window,
 settings and SavedVariables). Its first login imports the old `finance` records from this module's
-data once, without duplicates, and then removes them. Without NgcFinances the Finances button is hidden
-and Mailer works as before; it only asks NgcFinances (when present) for a recipient's faction, and
+data once, without duplicates, and then removes them. Without NgcFarm Finances the Finances button is hidden
+and Mailer works as before; it only asks NgcFarm Finances (when present) for a recipient's faction, and
 only for an exact match on one of your characters.
 
 ## Installation
