@@ -15,8 +15,8 @@ local MAX_CHARS, MAX_FAVORITES = 60, 30
 local function trim(s) return type(s) == 'string' and (s:gsub('^%s+', ''):gsub('%s+$', '')) or '' end
 -- Realm as the game writes it in "Name-Realm": no spaces, no dashes ("Azjol-Nerub" -> "AzjolNerub").
 local function normRealm(r) return (type(r) == 'string' and r or ''):gsub('[%s%-]+', '') end
--- A character's id: name without spaces + "@" + realm, lower case. "Ngc Fadheit" on WoW Forever
--- (no realms) is "ngcfadheit@"; "Farmer" on Living Flame is "farmer@livingflame".
+-- A character's id: name without spaces + "@" + realm, lower case. "Nix Farmer" on WoW Forever
+-- (no realms) is "nixfarmer@"; "Farmer" on Living Flame is "farmer@livingflame".
 function Mailer.CharId(name, realm)
     name = trim(name)
     if name == '' then return nil end
@@ -88,7 +88,7 @@ local function add(c, name, realm, source)
 end
 
 -- Characters from the Mailer history (mail sent from them with the addon since 0.9.0): they ran the
--- addon, so they are yours. Done once; keys without a surname / realm ("Ngc-") are left out.
+-- addon, so they are yours. Done once; keys without a surname / realm ("Nix-") are left out.
 local function seed(c)
     if c.seeded then return end
     c.seeded = true

@@ -40,7 +40,7 @@ NUM_BAG_SLOTS = 4
 ATTACHMENTS_MAX_SEND = 12
 -- Identity: WoW Forever has no realms (GetNormalizedRealmName ''), names are "First Surname".
 SlashCmdList = {}
-local realmName, player, surname, faction = '', 'Ngc', 'Fadheit', 'Horde'
+local realmName, player, surname, faction = '', 'Nix', 'Farmer', 'Horde'
 function GetRealmName() return realmName end
 function GetNormalizedRealmName() return (realmName:gsub('%s+', '')) end
 function UnitName() return player end
@@ -152,16 +152,16 @@ NgcFarmAPI = {
     ItemValue = function(id, count) local unit = ({[2589] = 10, [4306] = 50, [2318] = 30, [3371] = 1})[id]; return unit and unit * count end,
 }
 local function ids(t) local out = {}; for _, id in ipairs(t) do out[id] = {name = 'item ' .. id} end; return out end
-local NGC_IGNORED = {5140, 2799, 1707, 2589}           -- like the real file: different lists, same banker
-local CHLEBEK_IGNORED = {279981, 1205, 4306}
+local NIX_IGNORED = {5140, 2799, 1707, 2589}           -- like the real file: different lists, same banker
+local CRUMB_IGNORED = {279981, 1205, 4306}
 -- The data 0.8.2 left on WoW Forever: per character, keys "Name-" (no realm).
 local function legacy()
     return {frameOpen = true, goldOnly = true, refill = false, sort = 'name',
-        history = {{to = 'Ngc Bank', from = 'Ngc-', stacks = 3, items = {}, value = 10, gold = 0, t = 1}},
-        finance = {schema = 1, chars = {['Ngc-'] = {since = 1, seq = 5, tx = {}, days = {[20000] = {ah = 500}}, realm = '', faction = 'Horde'},
-            ['Chlebek-'] = {since = 2, seq = 1, tx = {}, days = {}, realm = '', faction = 'Horde'}}, ui = {}, names = {}, ahSenders = {}},
-        chars = {['Ngc-'] = {banker = 'Ngc Bank', ignored = ids(NGC_IGNORED)},
-            ['Chlebek-'] = {banker = 'Ngc Bank', ignored = ids(CHLEBEK_IGNORED)},
+        history = {{to = 'Nix Bank', from = 'Nix-', stacks = 3, items = {}, value = 10, gold = 0, t = 1}},
+        finance = {schema = 1, chars = {['Nix-'] = {since = 1, seq = 5, tx = {}, days = {[20000] = {ah = 500}}, realm = '', faction = 'Horde'},
+            ['Crumb-'] = {since = 2, seq = 1, tx = {}, days = {}, realm = '', faction = 'Horde'}}, ui = {}, names = {}, ahSenders = {}},
+        chars = {['Nix-'] = {banker = 'Nix Bank', ignored = ids(NIX_IGNORED)},
+            ['Crumb-'] = {banker = 'Nix Bank', ignored = ids(CRUMB_IGNORED)},
             ['Krzysiek-'] = {ignored = {}}}}
 end
 db.mailer = legacy()
@@ -194,15 +194,15 @@ MailFrame = CreateFrame('Frame', 'MailFrame'); MailFrame:SetSize(338, 424); Mail
 -- Migration ----------------------------------------------------------------------------------
 check('migration: every old character merged once into account profiles; the logged-in one first', function()
     local r = M.Recipients()
-    assert(r.version == 2 and names_() == 'Banker,Banker (Chlebek)', names_())
-    local a, b = byName('Banker'), byName('Banker (Chlebek)')
-    assert(a.character == 'Ngc Bank' and b.character == 'Ngc Bank', 'same recipient in both')
-    assert(count(a.ignored) == #NGC_IGNORED and count(b.ignored) == #CHLEBEK_IGNORED, 'ignored lists kept apart, never added together')
-    assert(r.default == a.id, 'the logged-in character (Ngc-) came first: its banker is the default')
-    assert(r.migrated['Ngc-'] and r.migrated['Chlebek-'] and r.migrated['Krzysiek-'], 'every source remembered')
+    assert(r.version == 2 and names_() == 'Banker,Banker (Crumb)', names_())
+    local a, b = byName('Banker'), byName('Banker (Crumb)')
+    assert(a.character == 'Nix Bank' and b.character == 'Nix Bank', 'same recipient in both')
+    assert(count(a.ignored) == #NIX_IGNORED and count(b.ignored) == #CRUMB_IGNORED, 'ignored lists kept apart, never added together')
+    assert(r.default == a.id, 'the logged-in character (Nix-) came first: its banker is the default')
+    assert(r.migrated['Nix-'] and r.migrated['Crumb-'] and r.migrated['Krzysiek-'], 'every source remembered')
     assert(a.id ~= b.id and a.id:match('^p%d+$') and b.id:match('^p%d+$'), 'lasting ids')
     local m = db.mailer
-    assert(m.chars['Ngc-'].banker == 'Ngc Bank' and count(m.chars['Chlebek-'].ignored) == 3, 'old data left untouched')
+    assert(m.chars['Nix-'].banker == 'Nix Bank' and count(m.chars['Crumb-'].ignored) == 3, 'old data left untouched')
     assert(m.goldOnly == true and m.refill == false and m.sort == 'name' and m.frameOpen == true and #m.history == 1, 'other settings kept')
 end)
 
@@ -211,42 +211,42 @@ check('migration is idempotent: again, after /reload, on another character', fun
     M.MigrateRecipients()
     reload()
     assert(names_() == before and #M.Profiles() == 2, names_())
-    login('Chlebek', 'Bozy')
+    login('Crumb', 'Bell')
     reload()
     assert(names_() == before, 'the second character does not add its old data again')
     assert(M.DefaultProfile().name == 'Banker', 'the account default wins over the later character')
-    login('Ngc', 'Fadheit')
+    login('Nix', 'Farmer')
 end)
 
 check('a deleted or renamed profile never comes back from old data', function()
-    local b = byName('Banker (Chlebek)')
+    local b = byName('Banker (Crumb)')
     assert(M.DeleteProfile(b.id))
     M.RenameProfile(byName('Banker').id, 'Main bank')
     reload()
     assert(names_() == 'Main bank', names_())
-    login('Chlebek', 'Bozy'); reload()
+    login('Crumb', 'Bell'); reload()
     assert(names_() == 'Main bank', 'not on another character either: ' .. names_())
-    login('Ngc', 'Fadheit'); reload()
+    login('Nix', 'Farmer'); reload()
 end)
 
 check('migration conflicts: identical configs merge; same recipient, other ignored = own profile; names kept apart', function()
     db.mailer = {chars = {
-        ['Anna-'] = {banker = 'Ngc Bank', ignored = ids({1, 2})},
-        ['Bert-'] = {banker = 'ngc  bank', ignored = ids({2, 1})},          -- same recipient, same items: merged
-        ['Carl-'] = {banker = 'Ngc Bank', ignored = ids({1})},              -- same recipient, other items: kept apart
+        ['Anna-'] = {banker = 'Nix Bank', ignored = ids({1, 2})},
+        ['Bert-'] = {banker = 'nix  bank', ignored = ids({2, 1})},          -- same recipient, same items: merged
+        ['Carl-'] = {banker = 'Nix Bank', ignored = ids({1})},              -- same recipient, other items: kept apart
         ['Dora-'] = {banker = 'Tailor Alt', ignored = {}},
-        ['Ngc-'] = {banker = 'Alchemy Alt', ignored = ids({9})},
+        ['Nix-'] = {banker = 'Alchemy Alt', ignored = ids({9})},
     }, banker = 'Old Bank', ignored = ids({7})}
     reload()
-    -- logged-in (Ngc-) first, then the 0.2.0 account settings, then the others by key
+    -- logged-in (Nix-) first, then the 0.2.0 account settings, then the others by key
     assert(names_() == 'Banker,Banker (account),Banker (Anna),Banker (Carl),Banker (Dora)', names_())
     assert(M.DefaultProfile().character == 'Alchemy Alt', 'the first migrated (logged-in) is the default')
     assert(count(byName('Banker (Anna)').ignored) == 2 and count(byName('Banker (Carl)').ignored) == 1)
     local r = M.Recipients()
     assert(r.migrated['Bert-'] and r.migrated['@account'])
     -- an old version wrote data for a character later (downgrade): merged once on the next load
-    db.mailer.chars['Eve-'] = {banker = 'Ngc Bank', ignored = ids({1})}
-    db.mailer.chars['Finn-'] = {banker = 'Ngc Bank', ignored = ids({5})}
+    db.mailer.chars['Eve-'] = {banker = 'Nix Bank', ignored = ids({1})}
+    db.mailer.chars['Finn-'] = {banker = 'Nix Bank', ignored = ids({5})}
     reload()
     assert(#M.Profiles() == 6 and byName('Banker (Finn)'), 'Eve = Carl (merged), Finn new: ' .. names_())
     assert(M.DefaultProfile().character == 'Alchemy Alt', 'default unchanged')
@@ -274,14 +274,14 @@ check('account-wide: set up on character A, the same on character B (recipient, 
     local tailor = M.AddProfile()
     M.RenameProfile(tailor.id, 'Tailor'); M.SetProfileCharacter(tailor.id, 'Szczur Jajcaty')
     M.Ignore({id = 4306, name = 'Silk Cloth'}, tailor.id)
-    login('Chlebek', 'Bozy')
+    login('Crumb', 'Bell')
     local t = M.Profile(tailor.id)
     assert(t and t.name == 'Tailor' and M.Address(t) == 'Szczur Jajcaty' and t.ignored[4306], 'B sees what A set')
-    M.SetProfileCharacter(tailor.id, 'Nagual Fadheit'); M.Unignore(4306, tailor.id)
-    login('Ngc', 'Fadheit')
-    assert(M.Address(M.Profile(tailor.id)) == 'Nagual Fadheit' and not M.Profile(tailor.id).ignored[4306], 'A sees what B changed')
-    login('Chlebek', 'Bozy'); M.DeleteProfile(tailor.id)
-    login('Ngc', 'Fadheit')
+    M.SetProfileCharacter(tailor.id, 'Nadia Farmer'); M.Unignore(4306, tailor.id)
+    login('Nix', 'Farmer')
+    assert(M.Address(M.Profile(tailor.id)) == 'Nadia Farmer' and not M.Profile(tailor.id).ignored[4306], 'A sees what B changed')
+    login('Crumb', 'Bell'); M.DeleteProfile(tailor.id)
+    login('Nix', 'Farmer')
     assert(M.Profile(tailor.id) == nil and #M.Profiles() == 2, 'deleted for the whole account')
     assert(db.mailer.recipients.profiles[bank.id] == bank, 'one table in NgcFarmDB (account SavedVariables), no copies per character')
     for key, c in pairs(db.mailer.chars) do assert(c.profiles == nil, 'no profiles under chars[' .. key .. ']') end
@@ -289,7 +289,7 @@ end)
 
 check('nothing of the current moment is saved: picked profile, Fill Mail, Take All', function()
     event('MAIL_SHOW')
-    local other = byName('Banker (Chlebek)')
+    local other = byName('Banker (Crumb)')
     M.SelectProfile(other.id)
     local function scan(t, path, seen)
         seen = seen or {}
@@ -307,31 +307,31 @@ check('nothing of the current moment is saved: picked profile, Fill Mail, Take A
 end)
 
 -- Identity and recipients ---------------------------------------------------------------------
-check('identity: WoW Forever "First-Surname" key; "Ngc Fadheit" and "Ngc Bank" are two characters', function()
-    login('Ngc', 'Fadheit')
+check('identity: WoW Forever "First-Surname" key; "Nix Farmer" and "Nix Bank" are two characters', function()
+    login('Nix', 'Farmer')
     local id = M.Identity()
-    assert(id.key == 'Ngc-Fadheit' and id.full == 'Ngc Fadheit' and id.legacyKey == 'Ngc-', id.key)
-    login('Ngc', 'Bank')
-    assert(M.CharKey() == 'Ngc-Bank' and M.KeyLabel('Ngc-Bank') == 'Ngc Bank')
+    assert(id.key == 'Nix-Farmer' and id.full == 'Nix Farmer' and id.legacyKey == 'Nix-', id.key)
+    login('Nix', 'Bank')
+    assert(M.CharKey() == 'Nix-Bank' and M.KeyLabel('Nix-Bank') == 'Nix Bank')
     local oldFull = UnitFullName; UnitFullName = nil
-    login('Ngc', nil)
-    assert(M.CharKey() == 'Ngc-', 'no surname from the client: the old key, nothing breaks')
+    login('Nix', nil)
+    assert(M.CharKey() == 'Nix-', 'no surname from the client: the old key, nothing breaks')
     UnitFullName = oldFull
     login('Farmer', nil, 'Living Flame')
     assert(M.CharKey() == 'Farmer-LivingFlame' and M.KeyLabel('Farmer-LivingFlame') == 'Farmer', 'realm servers: as before')
-    login('Ngc', 'Fadheit', '')
+    login('Nix', 'Farmer', '')
 end)
 
 check('this character: the profile stays, is marked, Fill Mail is refused, the default stays', function()
     event('MAIL_SHOW')
     local bank = M.DefaultProfile()
-    login('Ngc', 'Bank')
+    login('Nix', 'Bank')
     assert(M.IsMe(bank) and M.ProfileLabel(bank):find('(This character)', 1, true), M.ProfileLabel(bank))
     local ok, msg = M.Fill()
     assert(not ok and msg:find('This character is the recipient', 1, true) and attachedCount() == 0)
     assert(M.DefaultId() == bank.id and #M.Profiles() == 2, 'kept, still the default')
-    login('Ngc', 'Fadheit')
-    assert(not M.IsMe(bank), '"Ngc Fadheit" is not "Ngc Bank" (same first name)')
+    login('Nix', 'Farmer')
+    assert(not M.IsMe(bank), '"Nix Farmer" is not "Nix Bank" (same first name)')
     event('MAIL_CLOSED')
 end)
 
@@ -385,13 +385,13 @@ end)
 
 -- Profiles --------------------------------------------------------------------------------------
 check('profiles: add (Alt 1, Alt 2), rename without losing anything, default, delete (never the last)', function()
-    login('Ngc', 'Fadheit', '')
+    login('Nix', 'Farmer', '')
     db.mailer = legacy(); reload()
     local a1, a2 = M.AddProfile(), M.AddProfile()
     assert(a1.name == 'Alt 1' and a2.name == 'Alt 2')
-    M.Ignore({id = 2589, name = 'Linen Cloth'}, a2.id); M.SetProfileCharacter(a2.id, 'Malachi Fadheit'); M.SetDefaultProfile(a2.id)
+    M.Ignore({id = 2589, name = 'Linen Cloth'}, a2.id); M.SetProfileCharacter(a2.id, 'Milo Farmer'); M.SetDefaultProfile(a2.id)
     assert(M.RenameProfile(a2.id, '  Enchanting   alt ') and a2.name == 'Enchanting alt')
-    assert(M.Profile(a2.id) == a2 and a2.ignored[2589] and M.Address(a2) == 'Malachi Fadheit' and M.DefaultId() == a2.id, 'all kept')
+    assert(M.Profile(a2.id) == a2 and a2.ignored[2589] and M.Address(a2) == 'Milo Farmer' and M.DefaultId() == a2.id, 'all kept')
     assert(select(2, M.RenameProfile(a2.id, '   ')) == 'A profile needs a name.')
     local a3 = M.AddProfile(); assert(a3.name == 'Alt 2', 'a free working name again: ' .. a3.name)
     assert(M.DeleteProfile(a2.id))
@@ -406,8 +406,8 @@ check('two profiles, same recipient, own ignored lists: Items, Ignored, sums fol
     db.mailer = legacy(); reload()
     event('MAIL_SHOW')
     local f = M.MailboxFrame(); M.ShowFrame()
-    local bank, alch = M.DefaultProfile(), byName('Banker (Chlebek)')
-    -- Banker ignores linen (2589); Chlebek's ignores silk (4306)
+    local bank, alch = M.DefaultProfile(), byName('Banker (Crumb)')
+    -- Banker ignores linen (2589); Crumb's ignores silk (4306)
     assert(M.ActiveProfile() == bank)
     local function has(id) return visibleRows(f.list):find(tostring(id), 1, true) ~= nil end
     assert(not has(2589) and has(4306), visibleRows(f.list))
@@ -415,12 +415,12 @@ check('two profiles, same recipient, own ignored lists: Items, Ignored, sums fol
     local total1 = f.total.text
     f.profile.scripts.OnClick(f.profile)                        -- open the list, pick the second row
     local menu = M.menu
-    assert(menu and menu:IsShown() and menu.rows[2].id == alch.id and plain(menu.rows[2].full) == 'Banker (Chlebek) — Ngc Bank')
+    assert(menu and menu:IsShown() and menu.rows[2].id == alch.id and plain(menu.rows[2].full) == 'Banker (Crumb) — Nix Bank')
     menu.rows[2].scripts.OnClick(menu.rows[2])
     assert(not menu:IsShown() and M.ActiveProfile() == alch)
     assert(has(2589) and not has(4306), 'Items for the new pick: ' .. visibleRows(f.list))
     assert(f.tabIgnored.text == 'Ignored (3)' and f.total.text ~= total1, f.total.text)
-    assert(plain(f.profile.full) == 'Banker (Chlebek) — Ngc Bank')
+    assert(plain(f.profile.full) == 'Banker (Crumb) — Nix Bank')
     -- the red - ignores for the picked profile only
     local row; for _, r in ipairs(f.list.rows) do if r.data and r.data.id == 2589 then row = r end end
     row.minus.scripts.OnClick(row.minus)
@@ -448,7 +448,7 @@ end)
 
 check('mailbox visit: the default when it opens; the pick stays while it is open; the settings page does not change it', function()
     event('MAIL_CLOSED'); event('MAIL_SHOW')
-    local bank, alch = M.DefaultProfile(), byName('Banker (Chlebek)')
+    local bank, alch = M.DefaultProfile(), byName('Banker (Crumb)')
     assert(M.ActiveProfile() == bank)
     M.SelectProfile(alch.id)
     M.HideFrame(); M.ShowFrame()
@@ -465,9 +465,9 @@ check('long names never widen the frame; the dropdown cuts them and the tooltip 
     local f = M.frame
     local p = M.AddProfile()
     M.RenameProfile(p.id, 'An extremely long profile name for enchanting')
-    login('Ngc', 'Fadheit', 'Shortrealm')                   -- a realm server: Character-Realm
+    login('Nix', 'Farmer', 'Shortrealm')                   -- a realm server: Character-Realm
     M.SetProfileCharacter(p.id, 'Verylongname-Averyveryverylongrealm')
-    login('Ngc', 'Fadheit', '')
+    login('Nix', 'Farmer', '')
     M.SelectProfile(p.id)
     M.Layout()
     assert(f.w == 338 and f.h == 424, 'compact size kept')
@@ -489,9 +489,9 @@ check('Fill Mail: no recipient = short message, nothing attached; prepares only,
     assert(M.frame.status.text:find('No recipient', 1, true))
     assert(M.frame.fill.enabledFlag == false, 'Fill Mail disabled for a profile without recipient')
     M.SetProfileCharacter(p.id, 'Szczur Jajcaty')
-    SendMailNameEditBox:SetText('Ngc Bank')                     -- a mail started for someone else
+    SendMailNameEditBox:SetText('Nix Bank')                     -- a mail started for someone else
     ok, msg = M.Fill()
-    assert(not ok and msg:find('This mail is for Ngc Bank, not Szczur Jajcaty', 1, true) and SendMailNameEditBox.text == 'Ngc Bank' and attachedCount() == 0)
+    assert(not ok and msg:find('This mail is for Nix Bank, not Szczur Jajcaty', 1, true) and SendMailNameEditBox.text == 'Nix Bank' and attachedCount() == 0)
     SendMailNameEditBox:SetText('')
     ok = M.Fill()
     for _ = 1, 20 do if not M.Filling() then break end; event('MAIL_SEND_INFO_UPDATE') end
@@ -502,7 +502,7 @@ end)
 
 check('during Fill Mail: no profile switch, its recipient / the profile itself locked (lists may change); closing stops it', function()
     clearMail()
-    local bank, alch = M.DefaultProfile(), byName('Banker (Chlebek)')
+    local bank, alch = M.DefaultProfile(), byName('Banker (Crumb)')
     M.SelectProfile(bank.id)
     local timers = {}
     C_Timer = {After = function(_, fn) timers[#timers + 1] = fn end}
@@ -514,7 +514,7 @@ check('during Fill Mail: no profile switch, its recipient / the profile itself l
     M.frame.profile.scripts.OnClick(M.frame.profile)
     assert(not (M.menu and M.menu:IsShown()), 'the list does not open')
     assert(select(2, M.DeleteProfile(bank.id)):find('Fill Mail is using this profile', 1, true))
-    assert(not M.SetProfileCharacter(bank.id, 'Someone') and M.Address(bank) == 'Ngc Bank')
+    assert(not M.SetProfileCharacter(bank.id, 'Someone') and M.Address(bank) == 'Nix Bank')
     -- 1.2.0: its lists may change while it runs (the queue follows them); nothing else of the profile
     assert(M.Ignore({id = 4306, name = 'Silk'}, bank.id) and bank.ignored[4306])
     M.Unignore(4306, bank.id)
@@ -532,7 +532,7 @@ check('during Fill Mail: no profile switch, its recipient / the profile itself l
     event('MAIL_CLOSED'); event('MAIL_SHOW')
     M.SelectProfile(alch.id)
     clearMail()
-    M.Fill()                                                  -- run 2 (Chlebek's profile)
+    M.Fill()                                                  -- run 2 (Crumb's profile)
     local n = attachedCount()
     stale()
     assert(attachedCount() == n, 'the old step did not attach for the new profile')
@@ -543,7 +543,7 @@ end)
 
 check('refill after a send only for the same profile: a new pick is never mailed silently', function()
     clearMail()
-    local bank, alch = M.DefaultProfile(), byName('Banker (Chlebek)')
+    local bank, alch = M.DefaultProfile(), byName('Banker (Crumb)')
     M.SelectProfile(bank.id)
     bags[2] = {}; for i = 1, 16 do bags[2][i] = {id = 4306, n = 20} end
     db.mailer.refill = true
@@ -560,8 +560,8 @@ end)
 -- Take All, Finances button -----------------------------------------------------------------------------
 check('Take All and Gold only: this character\'s mailbox, whatever profile is picked', function()
     local inboxes = {}
-    local bank, alch = M.DefaultProfile(), byName('Banker (Chlebek)')
-    inbox = {{sender = 'Ngc Fadheit', subject = 'NgcFarm 25.11.2026', money = 100, items = {[1] = 765}},
+    local bank, alch = M.DefaultProfile(), byName('Banker (Crumb)')
+    inbox = {{sender = 'Nix Farmer', subject = 'NgcFarm 25.11.2026', money = 100, items = {[1] = 765}},
         {sender = 'X', subject = 'Hi', money = 50, items = {}}}
     M.SetGoldOnly(false)
     M.SelectProfile(bank.id); inboxes[1] = M.InboxCount()
@@ -579,7 +579,7 @@ end)
 
 check('Finances moved to NgcFinances: the button only opens it; no money is recorded; old data is not touched', function()
     db.mailer = legacy(); reload()
-    login('Ngc', 'Bank')
+    login('Nix', 'Bank')
     event('MAIL_SHOW'); M.ShowFrame()
     local f = M.frame
     assert(f.tabFinance.shown == false, 'without NgcFinances the button is hidden')
@@ -601,7 +601,7 @@ check('Finances moved to NgcFinances: the button only opens it; no money is reco
     inbox = {{sender = 'X', subject = 'Hi', money = 50, items = {}}}
     M.SetGoldOnly(true); M.TakeAll()
     for _ = 1, 30 do if not M.Taking() then break end; event('MAIL_INBOX_UPDATE') end
-    assert(db.mailer.finance.chars['Ngc-'].seq == 5, 'Mailer never writes the old finance records (NgcFinances imports them)')
+    assert(db.mailer.finance.chars['Nix-'].seq == 5, 'Mailer never writes the old finance records (NgcFinances imports them)')
     M.SetGoldOnly(false); inbox = {}
     event('MAIL_CLOSED')
 end)
@@ -640,7 +640,7 @@ check('settings: Recipients tabs (with < > past 6), +, name, character, default,
     db.mailer = legacy(); reload()
     local page = CreateFrame('Frame'); registered.Build(page, NgcFarmAPI)
     assert(page.shared.text == 'Settings are shared across characters on this account.')
-    assert(page.profTabs[1].text == '* Banker' and page.profTabs[2].text == 'Banker (Chlebek)' and not page.profPrev.shown)
+    assert(page.profTabs[1].text == '* Banker' and page.profTabs[2].text == 'Banker (Crumb)' and not page.profPrev.shown)
     page.profAdd.scripts.OnClick(page.profAdd)
     local p = M.Profile(page.profileId)
     assert(p.name == 'Alt 1' and page.profName.text == 'Alt 1', 'new profile selected')
@@ -690,16 +690,16 @@ check('/reload and reopening the mailbox: profiles, ignored, default and Gold on
 end)
 
 check('WoW Forever: "First-Surname" typed with a dash is the same as "First Surname"; /ngcmailer prints who', function()
-    login('Ngc', 'Fadheit', '')
+    login('Nix', 'Farmer', '')
     local p = M.AddProfile()
-    M.SetProfileCharacter(p.id, 'Ngc-Bank')
-    assert(p.character == 'Ngc Bank' and p.realm == '' and M.Address(p) == 'Ngc Bank')
+    M.SetProfileCharacter(p.id, 'Nix-Bank')
+    assert(p.character == 'Nix Bank' and p.realm == '' and M.Address(p) == 'Nix Bank')
     M.DeleteProfile(p.id)
     local lines = {}
     DEFAULT_CHAT_FRAME = {AddMessage = function(_, t) lines[#lines + 1] = plain(t) end}
     assert(SlashCmdList and SlashCmdList.NGCMAILER and SLASH_NGCMAILER1 == '/ngcmailer')
     SlashCmdList.NGCMAILER('')
-    assert(lines[1]:find('Ngc Fadheit, key Ngc-Fadheit (before 0.9.0: Ngc-)', 1, true), lines[1])
+    assert(lines[1]:find('Nix Farmer, key Nix-Farmer (before 0.9.0: Nix-)', 1, true), lines[1])
     DEFAULT_CHAT_FRAME = nil
 end)
 

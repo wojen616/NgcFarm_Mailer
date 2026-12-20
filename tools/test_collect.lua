@@ -42,7 +42,7 @@ ATTACHMENTS_MAX_SEND = 12
 NUM_REAGENTBAG_SLOTS = 1                                    -- bag 5: the reagent bag (Empty Vial)
 -- Identity: WoW Forever has no realms (GetNormalizedRealmName ''), names are "First Surname".
 SlashCmdList = {}
-local realmName, player, surname, faction = '', 'Ngc', 'Fadheit', 'Horde'
+local realmName, player, surname, faction = '', 'Nix', 'Farmer', 'Horde'
 function GetRealmName() return realmName end
 function GetNormalizedRealmName() return (realmName:gsub('%s+', '')) end
 function UnitName() return player end
@@ -154,16 +154,16 @@ NgcFarmAPI = {
     ItemValue = function(id, count) local unit = ({[2589] = 10, [4306] = 50, [2318] = 30, [3371] = 1})[id]; return unit and unit * count end,
 }
 local function ids(t) local out = {}; for _, id in ipairs(t) do out[id] = {name = 'item ' .. id} end; return out end
-local NGC_IGNORED = {5140, 2799, 1707, 2589}           -- like the real file: different lists, same banker
-local CHLEBEK_IGNORED = {279981, 1205, 4306}
+local NIX_IGNORED = {5140, 2799, 1707, 2589}           -- like the real file: different lists, same banker
+local CRUMB_IGNORED = {279981, 1205, 4306}
 -- The data 0.8.2 left on WoW Forever: per character, keys "Name-" (no realm).
 local function legacy()
     return {frameOpen = true, goldOnly = true, refill = false, sort = 'name',
-        history = {{to = 'Ngc Bank', from = 'Ngc-', stacks = 3, items = {}, value = 10, gold = 0, t = 1}},
-        finance = {schema = 1, chars = {['Ngc-'] = {since = 1, seq = 5, tx = {}, days = {[20000] = {ah = 500}}, realm = '', faction = 'Horde'},
-            ['Chlebek-'] = {since = 2, seq = 1, tx = {}, days = {}, realm = '', faction = 'Horde'}}, ui = {}, names = {}, ahSenders = {}},
-        chars = {['Ngc-'] = {banker = 'Ngc Bank', ignored = ids(NGC_IGNORED)},
-            ['Chlebek-'] = {banker = 'Ngc Bank', ignored = ids(CHLEBEK_IGNORED)},
+        history = {{to = 'Nix Bank', from = 'Nix-', stacks = 3, items = {}, value = 10, gold = 0, t = 1}},
+        finance = {schema = 1, chars = {['Nix-'] = {since = 1, seq = 5, tx = {}, days = {[20000] = {ah = 500}}, realm = '', faction = 'Horde'},
+            ['Crumb-'] = {since = 2, seq = 1, tx = {}, days = {}, realm = '', faction = 'Horde'}}, ui = {}, names = {}, ahSenders = {}},
+        chars = {['Nix-'] = {banker = 'Nix Bank', ignored = ids(NIX_IGNORED)},
+            ['Crumb-'] = {banker = 'Nix Bank', ignored = ids(CRUMB_IGNORED)},
             ['Krzysiek-'] = {ignored = {}}}}
 end
 db.mailer = legacy()
@@ -241,10 +241,10 @@ function UIParent:GetTop() return self.h end
 
 local function setup()
     return {goldOnly = false, refill = false,
-        history = {{to = 'Ngc Bank', from = 'Chlebek-Bozy', stacks = 1, items = {}, value = 1, gold = 0, t = 1},
-            {to = 'Ngc Bank', from = 'Krzysiek-', stacks = 1, items = {}, value = 1, gold = 0, t = 2}},
+        history = {{to = 'Nix Bank', from = 'Crumb-Bell', stacks = 1, items = {}, value = 1, gold = 0, t = 1},
+            {to = 'Nix Bank', from = 'Krzysiek-', stacks = 1, items = {}, value = 1, gold = 0, t = 2}},
         recipients = {version = 2, nextId = 3, default = 'p1', order = {'p1', 'p2'}, migrated = {},
-            profiles = {p1 = {id = 'p1', name = 'Banker', character = 'Ngc Bank', realm = '', mode = 'ignored', ignored = {}, selected = {}},
+            profiles = {p1 = {id = 'p1', name = 'Banker', character = 'Nix Bank', realm = '', mode = 'ignored', ignored = {}, selected = {}},
                 p2 = {id = 'p2', name = 'Tailor', character = 'Szczur Jajcaty', realm = '', mode = 'selected', ignored = {}, selected = ids({4306})}}}}
 end
 db.mailer = setup(); db.mailer.frameOpen = true; reload()
@@ -255,7 +255,7 @@ NgcFarmAPI.Open = function(id)
     page.shown = true
     return true
 end
-login('Ngc', 'Fadheit', '')
+login('Nix', 'Farmer', '')
 evt('PLAYER_LOGIN')
 evt('MAIL_SHOW'); evt('MAIL_INBOX_UPDATE')
 local f = M.frame
@@ -265,11 +265,11 @@ local function runAll(name) for _ = 1, 80 do if idle() then break end; evt(name 
 -- 1. Window memory ------------------------------------------------------------------------------
 check('window: open state per character from the 1.3 switch; restored when a mailbox opens', function()
     assert(f and f:IsShown(), 'frameOpen = true in 1.3: open for this character')
-    assert(db.mailer.windows['Ngc-Fadheit'].open == true)
+    assert(db.mailer.windows['Nix-Farmer'].open == true)
     evt('MAIL_CLOSED')
-    assert(db.mailer.windows['Ngc-Fadheit'].open == true, 'the mailbox closing never saves "closed"')
+    assert(db.mailer.windows['Nix-Farmer'].open == true, 'the mailbox closing never saves "closed"')
     f:Hide()                                                     -- the game hides it with the mailbox
-    reload(); login('Ngc', 'Fadheit', ''); evt('MAIL_SHOW')
+    reload(); login('Nix', 'Farmer', ''); evt('MAIL_SHOW')
     f = M.frame
     assert(f and f:IsShown(), 'after /reload: back at the next mailbox')
 end)
@@ -287,10 +287,10 @@ check('window: x, Escape and the NgcFarm tab close it for next time; another cha
     assert(not f:IsShown() and M.WinState().open == false, 'Escape closes the Mailer window first')
     M.tab.scripts.OnClick(M.tab, 'LeftButton'); M.tab.scripts.OnClick(M.tab, 'LeftButton')
     assert(not f:IsShown() and M.WinState().open == false, 'the tab toggles it')
-    evt('MAIL_CLOSED'); login('Ngc', 'Bank'); evt('MAIL_SHOW')
-    assert(f:IsShown() and db.mailer.windows['Ngc-Bank'].open == true, 'Ngc Bank: its own state (from 1.3: open)')
-    assert(db.mailer.windows['Ngc-Fadheit'].open == false)
-    evt('MAIL_CLOSED'); login('Ngc', 'Fadheit'); evt('MAIL_SHOW')
+    evt('MAIL_CLOSED'); login('Nix', 'Bank'); evt('MAIL_SHOW')
+    assert(f:IsShown() and db.mailer.windows['Nix-Bank'].open == true, 'Nix Bank: its own state (from 1.3: open)')
+    assert(db.mailer.windows['Nix-Farmer'].open == false)
+    evt('MAIL_CLOSED'); login('Nix', 'Farmer'); evt('MAIL_SHOW')
     M.ShowFrame('user'); evt('MAIL_INBOX_UPDATE')
 end)
 
@@ -329,9 +329,9 @@ end)
 -- 2. Collect All / Stop -----------------------------------------------------------------------
 local function mails()
     return {
-        {sender = 'Ngc Bank', subject = 'NgcFarm 1', money = 1000, items = {[1] = {id = 2589, n = 20}, [3] = {id = 4306, n = 5}}},
+        {sender = 'Nix Bank', subject = 'NgcFarm 1', money = 1000, items = {[1] = {id = 2589, n = 20}, [3] = {id = 4306, n = 5}}},
         {sender = 'Guildie', subject = 'Hi', money = 250, items = {}},
-        {sender = 'Chlebek Bozy', subject = 'NgcFarm 2', items = {[1] = {id = 765, n = 7}}},
+        {sender = 'Crumb Bell', subject = 'NgcFarm 2', items = {[1] = {id = 765, n = 7}}},
         {sender = 'Scammer', subject = 'Pay', cod = 500, items = {[1] = 2589}},
         {sender = 'Blizzard', subject = 'Restored', gm = true, items = {[1] = 2318}},
     }
@@ -352,7 +352,7 @@ check('summary before collecting: messages, units (and stacks), gold; COD / GM a
     -- alts: an unknown sender (not loaded yet) means loading, not zero
     inbox[3].sender = nil
     assert(M.InboxSummary('alts').loading == true)
-    inbox[3].sender = 'Chlebek Bozy'
+    inbox[3].sender = 'Crumb Bell'
 end)
 
 check('Collect All: one request at a time; repeated events count once; result = what the game confirmed', function()
@@ -369,7 +369,7 @@ check('Collect All: one request at a time; repeated events count once; result = 
     serve()
     for _ = 1, 5 do evt('MAIL_INBOX_UPDATE'); evt('BAG_UPDATE'); evt('PLAYER_MONEY') end   -- a burst of events
     local r = M._collect
-    assert(r.units == 7 and r.stacks == 1 and r.full == 1, 'the first mail from the bottom (Chlebek, 7 Silverleaf), counted once: ' .. r.units)
+    assert(r.units == 7 and r.stacks == 1 and r.full == 1, 'the first mail from the bottom (Crumb, 7 Silverleaf), counted once: ' .. r.units)
     for _ = 1, 200 do
         if idle() then break end
         local fn = table.remove(timers, 1)
@@ -416,8 +416,8 @@ end)
 
 check('Collect from Alts: the same queue; Collect All becomes Stop, Alts waits; progress with the mode', function()
     inbox = mails(); freeSlots = 40; takeLog = {}; deferred = true
-    assert(M.AltCount() >= 1, 'Chlebek Bozy from the history')
-    M.AddMyCharacter('Ngc Bank')
+    assert(M.AltCount() >= 1, 'Crumb Bell from the history')
+    M.AddMyCharacter('Nix Bank')
     f.collectAlts.scripts.OnClick(f.collectAlts)
     assert(M.CollectMode() == 'alts' and f.collectAll.text == 'Stop' and f.collectAlts.enabledFlag == false)
     assert(f.status.text == 'Collecting from alts: 0/2', f.status.text)
@@ -425,7 +425,7 @@ check('Collect from Alts: the same queue; Collect All becomes Stop, Alts waits; 
     assert(M.CollectMode() == 'alts' and #takeLog == 1)
     for _ = 1, 50 do if idle() then break end; serve(); evt('MAIL_INBOX_UPDATE') end
     assert(idle())
-    for _, l in ipairs(takeLog) do assert(l:find('Ngc Bank', 1, true) or l:find('Chlebek Bozy', 1, true), 'only alts: ' .. l) end
+    for _, l in ipairs(takeLog) do assert(l:find('Nix Bank', 1, true) or l:find('Crumb Bell', 1, true), 'only alts: ' .. l) end
     assert(#inbox == 3 and inbox[1].sender == 'Guildie', 'Guildie, COD, GM stay')
     local res = M.LastCollect()
     assert(res.mode == 'alts' and res.full == 2 and res.units == 32 and res.gold == 1000)
@@ -493,7 +493,7 @@ check('the last result stays after the window closes and after /reload (per char
     local res = M.LastCollect()
     f.close.scripts.OnClick(f.close); M.ShowFrame('user')
     assert(M.LastCollect() == res)
-    reload(); login('Ngc', 'Fadheit', ''); evt('MAIL_SHOW'); evt('MAIL_INBOX_UPDATE')
+    reload(); login('Nix', 'Farmer', ''); evt('MAIL_SHOW'); evt('MAIL_INBOX_UPDATE')
     f, page = M.frame, nil                                       -- the page is built again by the new load
     assert(M.LastCollect() and M.LastCollect().reason == 'closed', 'saved for this character')
     M.SetView('inbox')
@@ -508,17 +508,17 @@ check('My characters: this character on login, history seeds yours, add / remove
     local list = M.MyCharacters()
     local byLabel = {}
     for _, e in ipairs(list) do byLabel[e.label] = e end
-    assert(byLabel['Ngc Fadheit'] and byLabel['Ngc Fadheit'].me and byLabel['Ngc Fadheit'].source == 'auto')
-    assert(byLabel['Chlebek Bozy'] and byLabel['Chlebek Bozy'].source == 'history', 'from the history ("Chlebek-Bozy")')
+    assert(byLabel['Nix Farmer'] and byLabel['Nix Farmer'].me and byLabel['Nix Farmer'].source == 'auto')
+    assert(byLabel['Crumb Bell'] and byLabel['Crumb Bell'].source == 'history', 'from the history ("Crumb-Bell")')
     assert(not byLabel['Krzysiek'], '"Krzysiek-" (no surname) is not an identity')
-    local ok, err = M.AddMyCharacter('Ngc Bank')
+    local ok, err = M.AddMyCharacter('Nix Bank')
     assert(not ok and err:find('already', 1, true), 'no duplicates')
-    assert(M.AddMyCharacter('Iperyt Fadheit'))
-    assert(M.SenderAlt('Iperyt Fadheit') == true and M.SenderAlt('Iperyt') == false, 'the first name alone is not enough')
-    assert(M.SenderAlt('Ngc Fadheit') == false, 'never yourself')
-    local id = M.CharId('Iperyt Fadheit', '')
-    assert(M.RemoveMyCharacter(id) and M.SenderAlt('Iperyt Fadheit') == false)
-    assert(db.mailer.characters.list['ngcfadheit@'], 'account-wide data')
+    assert(M.AddMyCharacter('Ivy Farmer'))
+    assert(M.SenderAlt('Ivy Farmer') == true and M.SenderAlt('Ivy') == false, 'the first name alone is not enough')
+    assert(M.SenderAlt('Nix Farmer') == false, 'never yourself')
+    local id = M.CharId('Ivy Farmer', '')
+    assert(M.RemoveMyCharacter(id) and M.SenderAlt('Ivy Farmer') == false)
+    assert(db.mailer.characters.list['nixfarmer@'], 'account-wide data')
 end)
 
 check('realms: the same name on another realm is another character', function()
@@ -531,9 +531,9 @@ check('realms: the same name on another realm is another character', function()
     assert(M.SenderAlt('Banker-Gehennas') == false and M.SenderAlt('Bank') == false)
     local labels = {}
     for _, e in ipairs(M.MyCharacters()) do labels[#labels + 1] = e.label end
-    assert(table.concat(labels, ',') == 'Banker-Firemaw,Banker-LivingFlame,Chlebek-Bozy,Farmer', table.concat(labels, ','))
+    assert(table.concat(labels, ',') == 'Banker-Firemaw,Banker-LivingFlame,Crumb-Bell,Farmer', table.concat(labels, ','))
     db.mailer.characters = saved
-    login('Ngc', 'Fadheit', '')
+    login('Nix', 'Farmer', '')
 end)
 
 check('module page: My characters list, add, star = favorite, remove', function()
@@ -541,18 +541,18 @@ check('module page: My characters list, add, star = favorite, remove', function(
     page.tabChars.scripts.OnClick(page.tabChars)
     assert(page.view == 'characters' and page.charsView:IsShown())
     local v = page.charsView
-    v.mineEdit:SetText('Malachi Fadheit'); v.mineAdd.scripts.OnClick(v.mineAdd)
+    v.mineEdit:SetText('Milo Farmer'); v.mineAdd.scripts.OnClick(v.mineAdd)
     local row
-    for _, r in ipairs(v.mine) do if r.entry and r.entry.name == 'Malachi Fadheit' then row = r end end
+    for _, r in ipairs(v.mine) do if r.entry and r.entry.name == 'Milo Farmer' then row = r end end
     assert(row and row.info.text == 'Added by hand')
     row.star.scripts.OnClick(row.star)
-    assert(M.IsFavorite(M.CharId('Malachi Fadheit', '')))
+    assert(M.IsFavorite(M.CharId('Milo Farmer', '')))
     v.favEdit:SetText('Kumpel Zgildii'); v.favAdd.scripts.OnClick(v.favAdd)
     assert(#M.Favorites() == 2 and M.Favorites()[2].name == 'Kumpel Zgildii')
     v.mineEdit:SetText('Bad1'); v.mineAdd.scripts.OnClick(v.mineAdd)
     assert(v.status.text:find('letters and spaces', 1, true), v.status.text)
     row.del.scripts.OnClick(row.del)
-    assert(not M.IsMyCharacter(M.CharId('Malachi Fadheit', '')))
+    assert(not M.IsMyCharacter(M.CharId('Milo Farmer', '')))
 end)
 
 -- 4. Favorites by "To:" ---------------------------------------------------------------------------
@@ -567,7 +567,7 @@ check('favorites button next to "To:": fills in the recipient only, never sends'
     assert(menu and menu:IsShown())
     local texts = {}
     for _, r in ipairs(menu.rows) do if r.shown and r.entry then texts[#texts + 1] = r.entry.text end end
-    assert(table.concat(texts, ',') == 'Favorites,Malachi Fadheit,Kumpel Zgildii,My characters,Chlebek Bozy,Ngc Bank', table.concat(texts, ','))
+    assert(table.concat(texts, ',') == 'Favorites,Milo Farmer,Kumpel Zgildii,My characters,Crumb Bell,Nix Bank', table.concat(texts, ','))
     menu.rows[3].scripts.OnClick(menu.rows[3])
     assert(SendMailNameEditBox:GetText() == 'Kumpel Zgildii' and sent == 0 and not menu:IsShown())
     SendMail = nil; SendMailNameEditBox:SetText('')
@@ -613,18 +613,18 @@ C_Item.GetItemSubClassInfo = function(cid, sub) return cid == 7 and ({[5] = 'Clo
 
 check('send rules: most specific rule wins, one package per stack, keep = whole stacks, postage and mails', function()
     resetBags(); evt('MAIL_SHOW'); evt('MAIL_INBOX_UPDATE')
-    assert(M.AddSendRule({classID = 7, subclassID = 5}, 'Ngc Bank', 0))            -- cloth -> Ngc Bank
+    assert(M.AddSendRule({classID = 7, subclassID = 5}, 'Nix Bank', 0))            -- cloth -> Nix Bank
     assert(M.AddSendRule(2589, 'Szczur Jajcaty', 10))                               -- linen (item) -> Szczur, keep 10
-    assert(M.AddSendRule({classID = 7}, 'Chlebek Bozy', 0))                         -- all trade goods -> Chlebek
-    local ok, err = M.AddSendRule({classID = 7, subclassID = 5}, 'Chlebek Bozy', 0)
+    assert(M.AddSendRule({classID = 7}, 'Crumb Bell', 0))                         -- all trade goods -> Crumb
+    local ok, err = M.AddSendRule({classID = 7, subclassID = 5}, 'Crumb Bell', 0)
     assert(not ok and err:find('already', 1, true), 'one rule per condition')
     local plan = M.SendPlan()
     local byLabel = {}
     for _, p in ipairs(plan.packages) do byLabel[p.label] = p end
-    local sz, bank, chl = byLabel['Szczur Jajcaty'], byLabel['Ngc Bank'], byLabel['Chlebek Bozy']
+    local sz, bank, chl = byLabel['Szczur Jajcaty'], byLabel['Nix Bank'], byLabel['Crumb Bell']
     assert(plan.packages[1] == sz and plan.packages[2] == bank and plan.packages[3] == chl, 'item rule first, then subcategory, then category')
     assert(sz.units == 7 and #sz.stacks == 1 and sz.items[1].kept == 20, 'linen 27, keep 10: the 7-stack goes, 20 stay')
-    assert(bank.units == 20 and #bank.stacks == 1 and bank.items[1].id == 4306, 'silk to Ngc Bank (linen taken by the item rule)')
+    assert(bank.units == 20 and #bank.stacks == 1 and bank.items[1].id == 4306, 'silk to Nix Bank (linen taken by the item rule)')
     assert(chl.units == 33 and #chl.stacks == 2, 'leather 15 + silverleaf 18; locked Peacebloom left out: ' .. chl.units)
     local seen = {}
     for _, p in ipairs(plan.packages) do for _, st in ipairs(p.stacks) do
@@ -636,15 +636,15 @@ check('send rules: most specific rule wins, one package per stack, keep = whole 
     local linen = M.SendRules()[2]
     M.ToggleSendRule(linen.id, false)
     bank = nil
-    for _, p in ipairs(M.SendPlan().packages) do if p.label == 'Ngc Bank' then bank = p end end
-    assert(bank.units == 47 and #bank.stacks == 3, 'all cloth to Ngc Bank: ' .. bank.units)
+    for _, p in ipairs(M.SendPlan().packages) do if p.label == 'Nix Bank' then bank = p end end
+    assert(bank.units == 47 and #bank.stacks == 3, 'all cloth to Nix Bank: ' .. bank.units)
     M.ToggleSendRule(linen.id, true)
 end)
 
 check('send rules: recipient checks (yourself), Prepare mail fills Send Mail for the package, never sends', function()
-    assert(M.AddSendRule(765, 'Ngc Fadheit', 0))                                      -- yourself: blocked
+    assert(M.AddSendRule(765, 'Nix Farmer', 0))                                      -- yourself: blocked
     local me
-    for _, p in ipairs(M.SendPlan().packages) do if p.label == 'Ngc Fadheit' then me = p end end
+    for _, p in ipairs(M.SendPlan().packages) do if p.label == 'Nix Farmer' then me = p end end
     assert(me and me.blocked and me.blocked:find('This character is the recipient', 1, true))
     local ok, msg = M.FillPackage(me.id)
     assert(not ok and msg == me.blocked)
@@ -654,10 +654,10 @@ check('send rules: recipient checks (yourself), Prepare mail fills Send Mail for
     SendMail = function() sent = sent + 1 end
     NgcFarmAPI.Open('mailer'); page.tabRules.scripts.OnClick(page.tabRules)
     local v = page.rulesView
-    assert(v.rows[1].shown and v.pkgs[1].shown and v.pkgs[2].text.text:find('Ngc Bank', 1, true), v.pkgs[2].text.text)
-    v.pkgs[2].go.scripts.OnClick(v.pkgs[2].go)                                         -- Prepare mail: Ngc Bank
+    assert(v.rows[1].shown and v.pkgs[1].shown and v.pkgs[2].text.text:find('Nix Bank', 1, true), v.pkgs[2].text.text)
+    v.pkgs[2].go.scripts.OnClick(v.pkgs[2].go)                                         -- Prepare mail: Nix Bank
     for _ = 1, 20 do if not M.Filling() then break end; evt('MAIL_SEND_INFO_UPDATE') end
-    assert(not M.Filling() and SendMailNameEditBox:GetText() == 'Ngc Bank' and attachedCount() == 1 and sent == 0)
+    assert(not M.Filling() and SendMailNameEditBox:GetText() == 'Nix Bank' and attachedCount() == 1 and sent == 0)
     local a = attached[1]
     assert(bags[a.bag][a.slot].id == 4306, 'the silk stack')
     assert(M.message:find('Check the mail and press Send', 1, true), M.message)
@@ -667,11 +667,11 @@ end)
 check('send rules page: add a rule from a category and a recipient; keep; order; delete twice', function()
     local v = page.rulesView
     v.newCond = {classID = 7, subclassID = 9}
-    v.toEdit:SetText('Ngc Bank'); v.keepEdit:SetText('5')
+    v.toEdit:SetText('Nix Bank'); v.keepEdit:SetText('5')
     v.add.scripts.OnClick(v.add)
     local rules = M.SendRules()
     local herb = rules[#rules]
-    assert(herb.kind == 'class' and herb.subclassID == 9 and herb.keep == 5 and herb.to.name == 'Ngc Bank', page.rulesError)
+    assert(herb.kind == 'class' and herb.subclassID == 9 and herb.keep == 5 and herb.to.name == 'Nix Bank', page.rulesError)
     assert(M.RuleCondLabel(herb):find(': Herb$'), M.RuleCondLabel(herb))
     assert(M.MoveSendRule(herb.id, -1) and M.SendRules()[#rules - 1] == herb)
     M.Refresh()

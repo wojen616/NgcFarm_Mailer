@@ -317,7 +317,7 @@ and per-mail deletion), subject "NgcFarm <date>", mail value in the summary.
   more than 16 days scroll with the mouse wheel.
 
 ## 0.4.1 (2026-11-25)
-- Banker names may have spaces (WoW Forever, e.g. "Ngc Bank"); repeated spaces become one.
+- Banker names may have spaces (WoW Forever, e.g. "Nix Bank"); repeated spaces become one.
 
 ## 0.4.0 (2026-11-25)
 - Fill the next mail after a send: when stacks are left, Fill Mail runs again after you send a

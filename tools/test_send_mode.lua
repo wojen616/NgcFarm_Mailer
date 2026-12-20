@@ -40,7 +40,7 @@ NUM_BAG_SLOTS = 4
 ATTACHMENTS_MAX_SEND = 12
 -- Identity: WoW Forever has no realms (GetNormalizedRealmName ''), names are "First Surname".
 SlashCmdList = {}
-local realmName, player, surname, faction = '', 'Ngc', 'Fadheit', 'Horde'
+local realmName, player, surname, faction = '', 'Nix', 'Farmer', 'Horde'
 function GetRealmName() return realmName end
 function GetNormalizedRealmName() return (realmName:gsub('%s+', '')) end
 function UnitName() return player end
@@ -153,16 +153,16 @@ NgcFarmAPI = {
 }
 NgcFarm = {Prices = {Market = function(id) return ({[2589] = 10, [4306] = 50, [2318] = 30, [3371] = 1})[id] end}}
 local function ids(t) local out = {}; for _, id in ipairs(t) do out[id] = {name = 'item ' .. id} end; return out end
-local NGC_IGNORED = {5140, 2799, 1707, 2589}           -- like the real file: different lists, same banker
-local CHLEBEK_IGNORED = {279981, 1205, 4306}
+local NIX_IGNORED = {5140, 2799, 1707, 2589}           -- like the real file: different lists, same banker
+local CRUMB_IGNORED = {279981, 1205, 4306}
 -- The data 0.8.2 left on WoW Forever: per character, keys "Name-" (no realm).
 local function legacy()
     return {frameOpen = true, goldOnly = true, refill = false, sort = 'name',
-        history = {{to = 'Ngc Bank', from = 'Ngc-', stacks = 3, items = {}, value = 10, gold = 0, t = 1}},
-        finance = {schema = 1, chars = {['Ngc-'] = {since = 1, seq = 5, tx = {}, days = {[20000] = {ah = 500}}, realm = '', faction = 'Horde'},
-            ['Chlebek-'] = {since = 2, seq = 1, tx = {}, days = {}, realm = '', faction = 'Horde'}}, ui = {}, names = {}, ahSenders = {}},
-        chars = {['Ngc-'] = {banker = 'Ngc Bank', ignored = ids(NGC_IGNORED)},
-            ['Chlebek-'] = {banker = 'Ngc Bank', ignored = ids(CHLEBEK_IGNORED)},
+        history = {{to = 'Nix Bank', from = 'Nix-', stacks = 3, items = {}, value = 10, gold = 0, t = 1}},
+        finance = {schema = 1, chars = {['Nix-'] = {since = 1, seq = 5, tx = {}, days = {[20000] = {ah = 500}}, realm = '', faction = 'Horde'},
+            ['Crumb-'] = {since = 2, seq = 1, tx = {}, days = {}, realm = '', faction = 'Horde'}}, ui = {}, names = {}, ahSenders = {}},
+        chars = {['Nix-'] = {banker = 'Nix Bank', ignored = ids(NIX_IGNORED)},
+            ['Crumb-'] = {banker = 'Nix Bank', ignored = ids(CRUMB_IGNORED)},
             ['Krzysiek-'] = {ignored = {}}}}
 end
 db.mailer = legacy()
@@ -196,8 +196,8 @@ MailFrame = CreateFrame('Frame', 'MailFrame'); MailFrame:SetSize(338, 424); Mail
 -- A 0.9.0 account file: profiles without a send mode or a Selected list.
 local function v090()
     return {goldOnly = false, refill = true,
-        recipients = {version = 1, nextId = 3, default = 'p1', order = {'p1', 'p2'}, migrated = {['Ngc-'] = 1},
-            profiles = {p1 = {id = 'p1', name = 'Banker', character = 'Ngc Bank', realm = '', ignored = ids({2589})},
+        recipients = {version = 1, nextId = 3, default = 'p1', order = {'p1', 'p2'}, migrated = {['Nix-'] = 1},
+            profiles = {p1 = {id = 'p1', name = 'Banker', character = 'Nix Bank', realm = '', ignored = ids({2589})},
                 p2 = {id = 'p2', name = 'Tailor', character = 'Szczur Jajcaty', realm = '', ignored = ids({765})}}}}
 end
 db.mailer = v090(); reload()
@@ -306,7 +306,7 @@ check('Items + / -: Selected mode: + inactive, - moves it to Ignored; Ignored mo
 end)
 
 check('empty Selected: nothing is sent, short message', function()
-    local p = M.AddProfile(); M.SetProfileCharacter(p.id, 'Iperyt Fadheit'); M.SetMode(p.id, 'selected')
+    local p = M.AddProfile(); M.SetProfileCharacter(p.id, 'Ivy Farmer'); M.SetMode(p.id, 'selected')
     M.SelectProfile(p.id)
     assert(visibleRows(f.list) == '' and f.list.empty.text == 'Add items to choose what to send.', tostring(f.list.empty.text))
     assert(f.status.text == 'Add items to choose what to send.')
@@ -394,11 +394,11 @@ check('settings page: send mode buttons and the list follow the profile selected
 end)
 
 check('another character sees the same modes and lists (account-wide); /reload keeps them', function()
-    login('Chlebek', 'Bozy')
+    login('Crumb', 'Bell')
     assert(M.Profile('p2').mode == 'selected' and M.Profile('p2').selected[4306] and M.Profile('p1').mode == 'ignored')
     reload()
     assert(M.Profile('p2').mode == 'selected' and count(M.Profile('p2').selected) == 2 and M.Profile('p2').ignored[765])
-    login('Ngc', 'Fadheit')
+    login('Nix', 'Farmer')
     event('MAIL_SHOW'); f = M.MailboxFrame(); M.ShowFrame()
 end)
 

@@ -41,7 +41,7 @@ ATTACHMENTS_MAX_SEND = 12
 NUM_REAGENTBAG_SLOTS = 1                                    -- bag 5: the reagent bag (Empty Vial)
 -- Identity: WoW Forever has no realms (GetNormalizedRealmName ''), names are "First Surname".
 SlashCmdList = {}
-local realmName, player, surname, faction = '', 'Ngc', 'Fadheit', 'Horde'
+local realmName, player, surname, faction = '', 'Nix', 'Farmer', 'Horde'
 function GetRealmName() return realmName end
 function GetNormalizedRealmName() return (realmName:gsub('%s+', '')) end
 function UnitName() return player end
@@ -153,16 +153,16 @@ NgcFarmAPI = {
     ItemValue = function(id, count) local unit = ({[2589] = 10, [4306] = 50, [2318] = 30, [3371] = 1})[id]; return unit and unit * count end,
 }
 local function ids(t) local out = {}; for _, id in ipairs(t) do out[id] = {name = 'item ' .. id} end; return out end
-local NGC_IGNORED = {5140, 2799, 1707, 2589}           -- like the real file: different lists, same banker
-local CHLEBEK_IGNORED = {279981, 1205, 4306}
+local NIX_IGNORED = {5140, 2799, 1707, 2589}           -- like the real file: different lists, same banker
+local CRUMB_IGNORED = {279981, 1205, 4306}
 -- The data 0.8.2 left on WoW Forever: per character, keys "Name-" (no realm).
 local function legacy()
     return {frameOpen = true, goldOnly = true, refill = false, sort = 'name',
-        history = {{to = 'Ngc Bank', from = 'Ngc-', stacks = 3, items = {}, value = 10, gold = 0, t = 1}},
-        finance = {schema = 1, chars = {['Ngc-'] = {since = 1, seq = 5, tx = {}, days = {[20000] = {ah = 500}}, realm = '', faction = 'Horde'},
-            ['Chlebek-'] = {since = 2, seq = 1, tx = {}, days = {}, realm = '', faction = 'Horde'}}, ui = {}, names = {}, ahSenders = {}},
-        chars = {['Ngc-'] = {banker = 'Ngc Bank', ignored = ids(NGC_IGNORED)},
-            ['Chlebek-'] = {banker = 'Ngc Bank', ignored = ids(CHLEBEK_IGNORED)},
+        history = {{to = 'Nix Bank', from = 'Nix-', stacks = 3, items = {}, value = 10, gold = 0, t = 1}},
+        finance = {schema = 1, chars = {['Nix-'] = {since = 1, seq = 5, tx = {}, days = {[20000] = {ah = 500}}, realm = '', faction = 'Horde'},
+            ['Crumb-'] = {since = 2, seq = 1, tx = {}, days = {}, realm = '', faction = 'Horde'}}, ui = {}, names = {}, ahSenders = {}},
+        chars = {['Nix-'] = {banker = 'Nix Bank', ignored = ids(NIX_IGNORED)},
+            ['Crumb-'] = {banker = 'Nix Bank', ignored = ids(CRUMB_IGNORED)},
             ['Krzysiek-'] = {ignored = {}}}}
 end
 db.mailer = legacy()
@@ -208,7 +208,7 @@ C_Item.GetItemClassInfo = function(cid) return classNames[cid] end
 local function setup()
     return {goldOnly = false, refill = false,
         recipients = {version = 2, nextId = 3, default = 'p1', order = {'p1', 'p2'}, migrated = {},
-            profiles = {p1 = {id = 'p1', name = 'Banker', character = 'Ngc Bank', realm = '', mode = 'ignored', ignored = ids({765}), selected = {}},
+            profiles = {p1 = {id = 'p1', name = 'Banker', character = 'Nix Bank', realm = '', mode = 'ignored', ignored = ids({765}), selected = {}},
                 p2 = {id = 'p2', name = 'Tailor', character = 'Szczur Jajcaty', realm = '', mode = 'selected', ignored = {}, selected = ids({4306, 2589})}}}}
 end
 db.mailer = setup(); reload()

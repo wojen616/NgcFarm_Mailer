@@ -598,7 +598,7 @@ function Mailer.BuildRulesView(page)
     v:Hide()
 end
 
--- "Ngc Bank — 47 units in 5 stacks (3 items) · 1 mail · postage 1s 50c"
+-- "Nix Bank — 47 units in 5 stacks (3 items) · 1 mail · postage 1s 50c"
 function Mailer.PackageLine(pkg)
     local line = ('%s — %d unit%s in %d stack%s (%d item%s) · %d mail%s · postage %s'):format(pkg.label,
         pkg.units, pkg.units == 1 and '' or 's', #pkg.stacks, #pkg.stacks == 1 and '' or 's',
