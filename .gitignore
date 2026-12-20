@@ -1,3 +1,6 @@
 *.zip
 !release/*.zip
 __pycache__/
+
+# GitHub release build output
+dist/
