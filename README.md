@@ -6,7 +6,7 @@ sidebar under **Modules**; values need NgcFarm with `NgcFarmAPI.ItemValue` (API 
 
 ## How it works
 
-1. Set up your **recipient profiles** in NgcFarm → Modules → Mailer → Recipients: a profile has a
+1. Set up your **recipient profiles** in NgcFarm → Mailer → Recipients: a profile has a
    name ("Banker", "Alchemy", "Tailor"…), the character it mails to and its own ignored items.
    Character: `Name`, or `Name-Realm` for another realm; on WoW Forever the full name with the
    surname (`First Surname`). **+** adds a profile ("Alt 1", "Alt 2"…, rename it), **Set as default**
@@ -82,7 +82,7 @@ sidebar under **Modules**; values need NgcFarm with `NgcFarmAPI.ItemValue` (API 
      partly collected, skipped messages with reasons; interrupted runs say why.
    Collecting and Fill Mail never run at the same time.
 7. **Send mode** (per profile, the buttons on top of the Ignored / Selected tab and under Recipients):
-   *All except ignored* sends every mailable item except the Ignored ones; *Selected items only* sends
+   *All except Ignored* sends every mailable item except the Ignored ones; *Selected items only* sends
    only the items on the profile's Selected list (drag an item from the bags onto **+**, or type /
    shift-click an item link or an item ID into the box). Both lists are kept when you switch; an empty
    Selected list sends nothing. Selected shows how many of each item are in your bags (0 = none now,

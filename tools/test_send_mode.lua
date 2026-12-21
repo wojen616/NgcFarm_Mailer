@@ -285,9 +285,9 @@ check('Items + / -: Selected mode: + inactive, - moves it to Ignored; Ignored mo
     local row; for _, r in ipairs(f.list.rows) do if r.data and r.data.id == 2589 then row = r end end
     assert(not row.plus.active and row.minus.active, 'already on Selected: + inactive')
     row.plus.scripts.OnEnter(row.plus)
-    assert(GameTooltip.text == 'Add to selected')
+    assert(GameTooltip.text == 'Add to Selected')
     row.minus.scripts.OnEnter(row.minus)
-    assert(GameTooltip.text == 'Add to ignored')
+    assert(GameTooltip.text == 'Add to Ignored')
     row.minus.scripts.OnClick(row.minus)
     assert(not M.Profile('p2').selected[2589] and M.Profile('p2').ignored[2589] and not has(2589))
     assert(M.Profile('p2').mode == 'selected', 'the send mode stays')

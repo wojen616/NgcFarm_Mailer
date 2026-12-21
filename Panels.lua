@@ -178,7 +178,7 @@ function Mailer.InboxLines()
         local all = Mailer.InboxSummary('all')
         add('Collect All: ' .. Mailer.SummaryLine(all))
         if Mailer.AltCount() > 0 then add('From alts: ' .. Mailer.SummaryLine(Mailer.InboxSummary('alts')))
-        else add('From alts: add your characters under Mailer → My characters.', 'dim') end
+        else add('From alts: add your characters in NgcFarm → Mailer → My characters.', 'dim') end
         if not all.goldOnly and all.mails > 0 then add('Items = units (stack sizes added up). COD mail is not counted.', 'dim') end
     end
     local pr = Mailer.CollectProgress()
@@ -300,7 +300,7 @@ function Mailer.FavoriteEntries()
         for _, c in ipairs(mine) do out[#out + 1] = entry(c) end
     end
     if #out == 0 then
-        out[1] = {text = 'No favorites yet: add them under Mailer → My characters.', disabled = true}
+        out[1] = {text = 'No favorites yet: add them in NgcFarm → Mailer → My characters.', disabled = true}
     end
     return out
 end

@@ -1,5 +1,12 @@
 # NgcFarm Mailer changelog
 
+## 1.5.2 — Clearer texts (2026-12-21)
+- Consistent list names: *Add to Selected* / *Add to Ignored*, *All except Ignored*; the tooltips
+  say what the + / - do to the other list.
+- One path style: *NgcFarm → Mailer → My characters* (was also *Mailer → ...* and *NgcFarm → Modules → ...*).
+- Shorter help text, History note and lock note on the Mailer page; empty History says *Nothing sent
+  yet* (not only to the banker). TOC note names collecting mail. No behaviour changes.
+
 ## 1.5.1 — NgcFarm Finances name (2026-12-20)
 - The finances module is now called **NgcFarm Finances** (folder `NgcFarm_Finances`, 1.3.0): the
   Finances button tooltip and the TOC note use the new name. Nothing else changes (it is found

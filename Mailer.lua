@@ -18,7 +18,7 @@ local _, ns = ...
 --  * values per item (NgcFarm prices), a history of what went to the recipients
 --  * Finances moved to the NgcFinances module (1.0.0): Mailer records no money. The Finances button
 --    (frame and page) opens NgcFinances when it is installed; without it the button is hidden.
-local Mailer = {VERSION = '1.5.1'}
+local Mailer = {VERSION = '1.5.2'}
 ns.Mailer = Mailer
 _G.NgcFarmMailer = Mailer
 
@@ -557,9 +557,9 @@ end
 -- Can mail reach this profile's recipient from here? Self, another realm the client does not
 -- connect to, and a recipient known to be of the other faction cannot.
 function Mailer.CanMail(p)
-    if not (p and p.character) then return false, 'No recipient for this profile. Set one in NgcFarm → Modules → Mailer.' end
+    if not (p and p.character) then return false, 'No recipient for this profile. Set one in NgcFarm → Mailer.' end
     local addr = Mailer.Address(p)
-    if not Mailer.ParseName(addr) then return false, 'The recipient name is not valid. Fix it in NgcFarm → Modules → Mailer.' end
+    if not Mailer.ParseName(addr) then return false, 'The recipient name is not valid. Fix it in NgcFarm → Mailer.' end
     if Mailer.IsMe(p) then return false, 'This character is the recipient. Log in to another one to mail.' end
     local here = realm()
     if p.realm ~= '' and here ~= '' and p.realm:lower() ~= here:lower() then
@@ -1464,9 +1464,9 @@ local PICTO = 22                                   -- width of the + / - click a
 -- The tooltip of + / -: what it does, or (inactive) that the item is already there.
 function Mailer.ListTip(which, active)
     if which == 'selected' then
-        return 'Add to selected', active and 'For this recipient; off Ignored.' or 'Already on Selected.'
+        return 'Add to Selected', active and 'For this recipient. Takes it off Ignored.' or 'Already on Selected.'
     end
-    return 'Add to ignored', active and 'For this recipient; off Selected.' or 'Already on Ignored.'
+    return 'Add to Ignored', active and 'For this recipient. Takes it off Selected.' or 'Already on Ignored.'
 end
 -- A small + or - drawn with two / one bars (no font glyph needed), in a row-high click area.
 local function pictogram(r, which, rgb)
@@ -1978,7 +1978,7 @@ local function ruleControls(parent, host, getProfile)
     local U, T, g = ui(), theme(), gold()
     local R = {host = host, getProfile = getProfile}
     local function notice(ok, msg) if not ok and msg then Mailer.Notice(msg, host) end end
-    R.all = button(parent, 'All except ignored', 0, 0, 150, function() notice(Mailer.SetMode(R.getProfile(), 'ignored')) end)
+    R.all = button(parent, 'All except Ignored', 0, 0, 150, function() notice(Mailer.SetMode(R.getProfile(), 'ignored')) end)
     R.sel = button(parent, 'Selected items only', 0, 0, 150, function() notice(Mailer.SetMode(R.getProfile(), 'selected')) end)
     for mode, b in pairs({ignored = R.all, selected = R.sel}) do
         b:SetScript('OnEnter', function(self)
@@ -2745,7 +2745,7 @@ end
 ---------------------------------------------------------------------------------------------
 local PAGE_VIEWS = {main = true, items = true, ignored = true, history = true, characters = true, rules = true}
 local HISTORY_ROWS = 16
-local HISTORY_NOTE = 'Mail sent to your recipients from all your characters; value = NgcFarm prices when sent, plus gold. Click a day for its mails; the red x deletes a day or a mail (click twice).'
+local HISTORY_NOTE = 'Mail sent from all your characters. Value: NgcFarm prices when sent, plus gold. Click a day for its mails; the red x deletes a day or a mail (click twice).'
 local SHARED_NOTE = 'Settings are shared across characters on this account.'
 local PROFILE_TABS, PROFILE_TAB_W = 6, 118
 
@@ -2882,17 +2882,17 @@ function Mailer.Build(page, api)
     page.lock = toggle(-364, function(on) Mailer.SetLocked(on) end)
     label(main, 'Lock window', 72, -366, 200, 13)
     page.resetPos = button(main, 'Reset position', 230, -362, 140, function() Mailer.ResetPosition() end)
-    local lockNote = label(main, 'This character: the Mailer window at the mailbox (drag its title to move it).', 400, -367, 560, 12)
+    local lockNote = label(main, 'Per character. Keeps the Mailer window at the mailbox in place; unlocked, drag its title.', 400, -367, 560, 12)
     lockNote:SetTextColor(T.dim[1], T.dim[2], T.dim[3])
     page.expiry = toggle(-394, function(on) Mailer.SetExpiryOn(on) end)
     label(main, 'Mark expiring mail', 72, -396, 320, 13)
     local expNote = label(main, 'Less than 3 days left: marked in the inbox and listed under Inbox in the Mailer window.', 400, -397, 560, 12)
     expNote:SetTextColor(T.dim[1], T.dim[2], T.dim[3])
     page.help = label(main, table.concat({
-        'At a mailbox, the NgcFarm tab on the mail window opens the Mailer window (it reopens where you left it, per character):',
-        '  • Items: what in your bags can go to the recipient at "To:"; click to skip until the Mailer closes; green + / red - add it to Selected / Ignored;',
-        '  • Fill Mail prepares the mail for that recipient (it never sends); Send rules (tab above) prepare mail for your alts by item or category;',
-        '  • Collect All takes items and gold from your mail, Collect from Alts only from My characters; it turns into Stop while it runs;',
+        'At a mailbox, the NgcFarm tab of the mail window opens the Mailer window (per character, where you left it):',
+        '  • Items: what in your bags can go to "To:". A click skips an item until the Mailer closes; green + / red - add it to Selected / Ignored.',
+        '  • Fill Mail prepares the mail; it never sends. Send rules (tab above) prepare mail for your alts by item or category.',
+        '  • Collect All takes items and gold from your mail, Collect from Alts only mail from My characters. While it runs, the button is Stop.',
         '  • Inbox: what can be collected, the last result and mail that expires soon. COD mail is never paid.'}, '\n'), 22, -428, 960, 12)
     page.help:SetTextColor(T.dim[1], T.dim[2], T.dim[3])
 
@@ -3100,7 +3100,7 @@ local function paintHistory(page)
             row.hit:Show(); row.del:Show()
         end
     end
-    page.historyEmpty:SetText(#days == 0 and 'Nothing sent to the banker yet.' or '')
+    page.historyEmpty:SetText(#days == 0 and 'Nothing sent yet.' or '')
     page.historyClear:SetText(page.historyConfirm == 'all' and 'Click again to clear' or 'Clear history')
     setEnabled(page.historyClear, #days > 0)
     if #rows > #page.historyRows then
@@ -3257,7 +3257,7 @@ function Mailer.Refresh(force)
         local items, _, info = Mailer.Scan(p.id)
         local skipped = info.skipped > 0 and (' %d skipped until the Mailer is closed.'):format(info.skipped) or ''
         page.itemsHint:SetText(('What Fill Mail would send to %s (%s). Click an item to skip it for now.%s'):format(label_,
-            mode == 'selected' and 'Selected items only' or 'All except ignored', skipped))
+            mode == 'selected' and 'Selected items only' or 'All except Ignored', skipped))
         page.itemsList:SetData(items, 'items', info.noneSelected and SELECT_HINT or 'No mailable items in your bags.')
         page.itemsInfo = info
         page.itemsTotal:SetText(totalText(info, Mailer.DraftGold()))
