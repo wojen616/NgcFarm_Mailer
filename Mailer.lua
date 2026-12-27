@@ -18,7 +18,7 @@ local _, ns = ...
 --  * values per item (NgcFarm prices), a history of what went to the recipients
 --  * Finances moved to the NgcFinances module (1.0.0): Mailer records no money. The Finances button
 --    (frame and page) opens NgcFinances when it is installed; without it the button is hidden.
-local Mailer = {VERSION = '1.5.2'}
+local Mailer = {VERSION = '1.6.0'}
 ns.Mailer = Mailer
 _G.NgcFarmMailer = Mailer
 
@@ -107,6 +107,7 @@ local function after(seconds, fn) if C_Timer and C_Timer.After then C_Timer.Afte
 --                 migrated = {["Name-Realm"] = version}}   -- old per-character data already merged
 --   profile    = {id, name, character, realm, mode, ignored = {[itemID] = {name, link, icon}},
 --                 selected = {[itemID] = {name, link, icon}}, origin}
+--   noFood / noBuffs = true: never send food and drink / buff consumables (1.6.0), over any list.
 --   mode 'ignored' (All except ignored, the default) or 'selected' (Selected items only, 0.10.0).
 --   goldOnly, refill, sort, frameOpen, history. (finance, the money records before 1.0.0, is read,
 --   imported and then removed by NgcFinances; Mailer no longer touches it.)
@@ -235,6 +236,7 @@ local function normalize(r)
             if type(p.ignored) ~= 'table' then p.ignored = {} end
             if type(p.selected) ~= 'table' then p.selected = {} end
             if p.mode ~= 'selected' then p.mode = 'ignored' end      -- profiles from before 0.10.0: unchanged
+            p.noFood, p.noBuffs = p.noFood == true or nil, p.noBuffs == true or nil   -- off unless ticked
             local n = tonumber(key:match('^p(%d+)$'))
             if n and n > maxN then maxN = n end
         end
@@ -749,11 +751,90 @@ end
 -- Selected list sends nothing). Locked slots (in the mail, being moved) are left out.
 local function profileOf(id) return Mailer.Profile(id) or Mailer.ActiveProfile() end
 function Mailer.Mode(profileId) return profileOf(profileId).mode == 'selected' and 'selected' or 'ignored' end
--- Does the profile's send rule let this item id go? (rules: a profile or a Fill Mail snapshot)
-local function allowed(rules, id)
+-- "No food/drink" and "No buff consumables" (1.6.0): kinds of items a profile never sends, also when
+-- they are on Selected. Told by item class / subclass, by id where the game files them as Other, and
+-- by the item's text for buff food (Well Fed) and potions.
+local held
+do
+    local function set(...) local t = {}; for _, id in ipairs({...}) do t[id] = true end; return t end
+    local CONSUMABLE = Enum and Enum.ItemClass and Enum.ItemClass.Consumable or 0
+    local POTION, ELIXIR, FLASK, SCROLL, FOOD = 1, 2, 3, 4, 5      -- Enum.ItemConsumableSubclass
+    -- Buffs the game files as Consumable / Other: weapon stones, oils, lures, poisons (the same ids as
+    -- NgcFarm_Buff), Juju, Blasted Lands and Zanza buffs, Winterfall Firewater.
+    local BUFF_IDS = set(2862, 2863, 2871, 7964, 12404, 18262, 23122, 287978, 287980, 3239, 3240, 3241, 7965, 12643,
+        3824, 3829, 20744, 20746, 20750, 20749, 23123, 287979, 20745, 20747, 20748,
+        6529, 6530, 6532, 6533, 6811, 7307, 291005,
+        6947, 6949, 6950, 8926, 8927, 8928, 2892, 2893, 8984, 8985, 20844, 3775, 3776, 5237, 6951, 9186, 10918, 10920, 10921, 10922,
+        12450, 12451, 12455, 12457, 12458, 12459, 12460, 8410, 8411, 8412, 8423, 8424, 20079, 20080, 20081, 12820)
+    -- Potions that only give back health, mana or rage: no buff.
+    local RESTORE_IDS = set(118, 858, 929, 1710, 3928, 4596, 13446, 18839, 2455, 3385, 3827, 6149, 13443, 13444, 18841,
+        2456, 18253, 5631, 5633)
+    local WELL_FED = 19705
+    -- The item's tooltip lines in lower case; nil while the client has no text for it.
+    local function itemText(id)
+        local data = call(C_TooltipInfo, 'GetItemByID', id)
+        if type(data) ~= 'table' or type(data.lines) ~= 'table' or #data.lines == 0 then return nil end
+        local out = {}
+        for _, l in ipairs(data.lines) do
+            local t = l.leftText
+            if type(t) == 'string' and not (issecretvalue and issecretvalue(t)) then out[#out + 1] = t:lower() end
+        end
+        return out
+    end
+    local kinds = {}                       -- [itemID] = {food, buff}, once known for sure
+    -- food, buff (true / false); both true while the client does not know the item yet.
+    function Mailer.ConsumableKind(id)
+        local k = kinds[id]
+        if k then return k[1], k[2] end
+        local r, cls, sub = infoInstant(id), nil, nil
+        if r and r[1] and type(r[6]) == 'number' then cls, sub = r[6], r[7] end
+        if not cls then
+            r = infoFull(id)
+            if r and r[1] and type(r[12]) == 'number' then cls, sub = r[12], r[13] end
+        end
+        if not cls then requestItem(id); return true, true end
+        local food = cls == CONSUMABLE and sub == FOOD
+        local buff, sure = BUFF_IDS[id] == true, true
+        if not buff and cls == CONSUMABLE then
+            if sub == ELIXIR or sub == FLASK or sub == SCROLL then buff = true
+            elseif sub == FOOD or (sub == POTION and not RESTORE_IDS[id]) then
+                local text = itemText(id)
+                if not text then
+                    -- no text yet: kept back for now (without the tooltip API food counts as plain food)
+                    buff = sub == POTION or type(C_TooltipInfo) == 'table'
+                    sure = false
+                    requestItem(id)
+                elseif sub == FOOD then
+                    local name = call(C_Spell, 'GetSpellName', WELL_FED)
+                    name = type(name) == 'string' and name:lower() or 'well fed'
+                    for _, t in ipairs(text) do if t:find(name, 1, true) then buff = true end end
+                    sure = buff                              -- a fresh item's text may still be incomplete
+                else
+                    buff = true
+                    for _, t in ipairs(text) do
+                        if t:find('^use: restores ') or t:find('^use: instantly restores ') then buff = false end
+                    end
+                    sure = not buff
+                end
+            end
+        end
+        if sure then kinds[id] = {food, buff} end
+        return food, buff
+    end
+    function held(rules, id)
+        if not (rules.noFood or rules.noBuffs) then return false end
+        local food, buff = Mailer.ConsumableKind(id)
+        return (rules.noFood and food or rules.noBuffs and buff) and true or false
+    end
+end
+Mailer.Held = held
+-- Do the send mode and its list let this item id go? (rules: a profile or a Fill Mail snapshot)
+local function listed(rules, id)
     if rules.mode == 'selected' then return rules.selected[id] ~= nil end
     return rules.ignored[id] == nil
 end
+-- ... and is it not a kind the profile never sends?
+local function allowed(rules, id) return listed(rules, id) and not held(rules, id) end
 Mailer.Allowed = allowed
 
 -- Temporary skips: a click on an Items row leaves that item id out of Fill Mail for one profile
@@ -809,6 +890,7 @@ function Mailer.Scan(profileId)
     local ignored, selected = p.ignored, p.selected
     local skip = skips[p.id] or {}
     local byId, order, stacks, attached, loading = {}, {}, {}, 0, 0
+    local heldIds, heldCount = {}, 0         -- left out only by No food/drink / No buff consumables
     for _, bag in ipairs(Mailer.Bags()) do
         for slot = 1, numSlots(bag) do
             local it = slotInfo(bag, slot)
@@ -829,6 +911,8 @@ function Mailer.Scan(profileId)
                     -- skipped for now: still listed (struck through), never queued
                     if skip[it.itemID] then e.skipped = true
                     else stacks[#stacks + 1] = {bag = bag, slot = slot, id = it.itemID} end
+                elseif ok and listed(p, it.itemID) and not heldIds[it.itemID] then
+                    heldIds[it.itemID] = true; heldCount = heldCount + 1
                 end
                 local v = ignored[it.itemID] or selected[it.itemID]
                 if type(v) == 'table' then                  -- keep the saved name / icon of a rule current
@@ -864,7 +948,7 @@ function Mailer.Scan(profileId)
         return a.slot < b.slot
     end)
     return order, stacks, {locked = attached, loading = loading, value = values and total or nil, unpriced = unpriced,
-        items = items, skipped = skipped, stacks = #stacks, mode = p.mode, noneSelected = p.mode == 'selected' and next(selected) == nil,
+        items = items, skipped = skipped, held = heldCount, stacks = #stacks, mode = p.mode, noneSelected = p.mode == 'selected' and next(selected) == nil,
         sums = Mailer.ValueSums(order)}
 end
 
@@ -990,6 +1074,15 @@ end
 function Mailer.Unselect(id, profileId)
     local p = profileOf(profileId)
     p.selected[id] = nil
+    rulesChanged(p)
+    Mailer.RefreshAll()
+    return true
+end
+-- "No food/drink" ('noFood') and "No buff consumables" ('noBuffs') of a profile.
+function Mailer.SetHeld(profileId, key, on)
+    if key ~= 'noFood' and key ~= 'noBuffs' then return false end
+    local p = profileOf(profileId)
+    p[key] = on and true or nil
     rulesChanged(p)
     Mailer.RefreshAll()
     return true
@@ -2720,6 +2813,7 @@ function Mailer.RefreshFrame()
         f.list:SetData(list, 'items', info.noneSelected and SELECT_HINT or 'No mailable items in your bags.')
         local summary = ('%s, %s to mail'):format(plural(info.items, 'item'), plural(#stacks, 'stack'))
         if info.skipped > 0 then summary = summary .. (', %d skipped'):format(info.skipped) end
+        if info.held > 0 then summary = summary .. (', %d kept (food / buffs)'):format(info.held) end
         if info.locked > 0 then summary = summary .. (', %d in the mail'):format(info.locked) end
         if info.loading > 0 then summary = summary .. ', loading item data…' end
         if info.noneSelected then summary = SELECT_HINT end
@@ -2851,6 +2945,27 @@ function Mailer.Build(page, api)
     page.rules = ruleControls(main, 'page', function() return page.profileId end)
     page.profIgnored = makeList(main, 512, -114, 448, ROW * 6)
     page.profIgnored.host = 'page'
+    -- Kinds this profile never sends, over its send mode and lists (1.6.0).
+    local function heldToggle(key, y, text, tip)
+        local c
+        if U.toggle then c = U.toggle(main, 22, y) else
+            c = CreateFrame('CheckButton', nil, main, 'UICheckButtonTemplate'); c:SetPoint('TOPLEFT', 22, y + 4)
+        end
+        c:SetScript('OnClick', function(self) Mailer.SetHeld(page.profileId, key, self:GetChecked()); try(self, 'Paint') end)
+        c:SetScript('OnEnter', function(self)
+            if not GameTooltip then return end
+            GameTooltip:SetOwner(self, 'ANCHOR_RIGHT'); GameTooltip:SetText(text)
+            GameTooltip:AddLine(tip, 1, 1, 1, true)
+            GameTooltip:AddLine('For this recipient, whatever the send mode; also items on Selected.', .58, .58, .6, true)
+            GameTooltip:Show()
+        end)
+        c:SetScript('OnLeave', hideTip)
+        label(main, text, 72, y - 2, 380, 13)
+        return c
+    end
+    page.noFood = heldToggle('noFood', -208, 'No food/drink', 'Fill Mail never attaches food or drinks.')
+    page.noBuffs = heldToggle('noBuffs', -238, 'No buff consumables',
+        'Fill Mail never attaches elixirs, flasks, scrolls, buff potions, buff food, poisons, weapon stones and oils. Healing and mana potions still go.')
     local opt = label(main, 'OPTIONS', 22, -282, 400, 12); opt:SetTextColor(g[1], g[2], g[3])
     if U.toggle then
         page.refill = U.toggle(main, 22, -304)
@@ -3223,6 +3338,8 @@ function Mailer.Refresh(force)
     local errText = (err and err.text) or Mailer.bankerError
     if errText then line = line .. '     |cffff5555' .. errText .. '|r' end
     page.status:SetText(line)
+    page.noFood:SetChecked(p.noFood == true); try(page.noFood, 'Paint')
+    page.noBuffs:SetChecked(p.noBuffs == true); try(page.noBuffs, 'Paint')
     page.refill:SetChecked(Mailer.RefillOn())
     paintGold(page.goldSwitch)
     local ignored = Mailer.IgnoredList(p.id)
@@ -3256,6 +3373,7 @@ function Mailer.Refresh(force)
     if view == 'items' then
         local items, _, info = Mailer.Scan(p.id)
         local skipped = info.skipped > 0 and (' %d skipped until the Mailer is closed.'):format(info.skipped) or ''
+        if info.held > 0 then skipped = skipped .. (' %d kept (food / buffs).'):format(info.held) end
         page.itemsHint:SetText(('What Fill Mail would send to %s (%s). Click an item to skip it for now.%s'):format(label_,
             mode == 'selected' and 'Selected items only' or 'All except Ignored', skipped))
         page.itemsList:SetData(items, 'items', info.noneSelected and SELECT_HINT or 'No mailable items in your bags.')

@@ -1,5 +1,14 @@
 # NgcFarm Mailer changelog
 
+## 1.6.0 — No food/drink, No buff consumables (2026-12-27)
+- Two switches per recipient profile (Mailer → Recipients), off by default: **No food/drink** and
+  **No buff consumables**. Fill Mail never attaches those kinds for that profile, whatever the send
+  mode, also when the item is on Selected. The lists themselves are not changed.
+- Buff consumables: elixirs, flasks, scrolls, potions other than healing / mana / rage, buff food
+  (Well Fed), poisons, sharpening stones, weightstones, weapon oils, lures, Juju and similar buffs.
+- Items kept back are left out of Items and Total; the summary says how many. Send rules (Prepare
+  mail) do not use profiles and are not changed.
+
 ## 1.5.2 — Clearer texts (2026-12-21)
 - Consistent list names: *Add to Selected* / *Add to Ignored*, *All except Ignored*; the tooltips
   say what the + / - do to the other list.

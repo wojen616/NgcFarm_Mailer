@@ -46,6 +46,10 @@ sidebar under **Modules**; values need NgcFarm with `NgcFarmAPI.ItemValue` (API 
      A header (arrow, class, number of different items) folds / opens its group; open by default,
      remembered per recipient profile and list (account-wide). Only the view: skips, lists, Fill
      Mail, counts and Total are not changed.
+   - **No food/drink** / **No buff consumables** (switches of each recipient profile, off by default):
+     these kinds are never sent by Fill Mail, whatever the send mode, also when they are on Selected.
+     Buffs: elixirs, flasks, scrolls, potions other than healing / mana / rage, buff food, poisons,
+     weapon stones and oils, lures. Send rules do not use profiles, so they are not affected.
 5. **Fill Mail** prepares the mail for the picked profile: Send Mail tab, its recipient, stacks into
    the free attachment slots (most valuable first). It never sends: check the mail and press Send.
    - It keeps attachments already in the mail; it never touches gold or COD.

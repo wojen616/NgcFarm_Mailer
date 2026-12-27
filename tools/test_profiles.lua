@@ -703,5 +703,52 @@ check('WoW Forever: "First-Surname" typed with a dash is the same as "First Surn
     DEFAULT_CHAT_FRAME = nil
 end)
 
+check('No food/drink and No buff consumables: over mode and lists, per profile, live, kept after /reload', function()
+    login('Nix', 'Farmer', '')
+    clearMail()
+    local class = {[4540] = {0, 5}, [21023] = {0, 5}, [2454] = {0, 2}, [118] = {0, 1}, [2459] = {0, 1}, [2862] = {0, 8}, [1251] = {0, 7},
+        [3372] = {0, 1}, [2589] = {7, 5}}
+    local text = {[4540] = 'Use: Restores 61 health over 18 sec.', [21023] = 'Use: ... you will become well fed ...',
+        [2459] = 'Use: Increases run speed by 50% for 15 sec.', [3372] = 'Use: Restores 5 health.'}
+    for id in pairs(class) do names[id] = names[id] or ('Thing ' .. id); cached[id] = true end
+    C_Item.GetItemInfoInstant = function(id) local c = class[id]; if c then return id, 'T', 'S', '', 1, c[1], c[2] end end
+    C_TooltipInfo = {GetItemByID = function(id) return {lines = text[id] and {{leftText = 'Name'}, {leftText = text[id]}} or {}} end}
+    bags = {[0] = {}, [1] = {}, [2] = {}, [3] = {}, [4] = {}, [5] = {}}
+    for _, id in ipairs({4540, 21023, 2454, 118, 2459, 2862, 1251, 3372, 2589}) do table.insert(bags[0], {id = id, n = 5}) end
+    local p, q = M.AddProfile(), M.AddProfile()
+    M.SetProfileCharacter(p.id, 'Ada Bank')
+    local function ids(id)
+        local t = {}
+        local order, _, info = M.Scan(id)
+        for _, e in ipairs(order) do t[#t + 1] = e.id end
+        table.sort(t)
+        return table.concat(t, ','), info
+    end
+    local all = '118,1251,2454,2459,2589,2862,3372,4540,21023'
+    assert(ids(p.id) == all, 'off by default')
+    local page = CreateFrame('Frame'); registered.Build(page, NgcFarmAPI)
+    M.PageProfile(p.id)
+    page.noFood.checked = true; page.noFood.scripts.OnClick(page.noFood)
+    local got, info = ids(p.id)
+    assert(p.noFood and got == '118,1251,2454,2459,2589,2862,3372' and info.held == 2, got)
+    M.SetHeld(p.id, 'noFood', false); M.SetHeld(p.id, 'noBuffs', true)
+    got, info = ids(p.id)
+    assert(got == '118,1251,2589,3372,4540' and info.held == 4, got)
+    assert(page.noBuffs.checked == true and page.noFood.checked == false)
+    assert(ids(q.id) == all, 'another profile is not changed')
+    M.SetHeld(p.id, 'noFood', true)
+    M.SetMode(p.id, 'selected')
+    for _, id in ipairs({4540, 2454, 2589}) do M.Select(id, p.id) end
+    assert(ids(p.id) == '2589' and p.selected[4540], 'also over Selected; the list stays')
+    event('MAIL_SHOW'); M.SelectProfile(p.id)
+    M.Fill()
+    assert(attachedCount() == 1 and attached[1].id == 2589, 'Fill Mail attaches only the cloth')
+    event('MAIL_CLOSED'); clearMail()
+    reload()
+    assert(M.Profile(p.id).noFood == true and M.Profile(p.id).noBuffs == true and not M.Profile(q.id).noFood)
+    M.DeleteProfile(p.id); M.DeleteProfile(q.id)
+    C_Item.GetItemInfoInstant, C_TooltipInfo = nil, nil
+end)
+
 if failed > 0 then error(failed .. ' test(s) failed') end
 print('all tests passed')
