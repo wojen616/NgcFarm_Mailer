@@ -20,8 +20,9 @@ sidebar under **Modules**; values need NgcFarm with `NgcFarmAPI.ItemValue` (API 
    mailbox. Right-click the tab to open the Mailer page in NgcFarm.
    **Per character** (1.4.0) it remembers whether you left it open, where you dragged it (drag the
    logo / title) and **Lock window**; it comes back at the next mailbox, also after /reload or a new
-   login. Only a close you chose counts (the x, **Escape** — the first Escape closes the Mailer
-   window, the second the mailbox — or the NgcFarm tab); the mailbox closing or logging out does not.
+   login. Only the x and the NgcFarm tab count as closing it. **Escape** hides it for this visit
+   (the first Escape the Mailer window, the second the mailbox), and like the mailbox closing or
+   logging out it is not remembered.
    **Reset position** (Mailer → Options) puts it back beside the mail window; after a resolution or
    UI scale change it is kept on the screen.
 3. Frame layout: tabs **Items / Ignored (n)** or **Selected (n)** (and **Finances**, which opens the NgcFarm Finances window when that module is installed), the tab's content, and a fixed panel at the

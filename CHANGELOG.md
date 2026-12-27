@@ -1,5 +1,10 @@
 # NgcFarm Mailer changelog
 
+## 1.6.1 — Escape no longer keeps the window closed (2026-12-27)
+- Leaving the mailbox with Escape was saved as closing the Mailer window, so it did not come back at
+  the next mailbox. Escape now only hides it for this visit; the x and the NgcFarm tab still close
+  it for good (per character). A window saved as closed before has to be opened once with the tab.
+
 ## 1.6.0 — No food/drink, No buff consumables (2026-12-27)
 - Two switches per recipient profile (Mailer → Recipients), off by default: **No food/drink** and
   **No buff consumables**. Fill Mail never attaches those kinds for that profile, whatever the send

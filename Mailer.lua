@@ -18,7 +18,7 @@ local _, ns = ...
 --  * values per item (NgcFarm prices), a history of what went to the recipients
 --  * Finances moved to the NgcFinances module (1.0.0): Mailer records no money. The Finances button
 --    (frame and page) opens NgcFinances when it is installed; without it the button is hidden.
-local Mailer = {VERSION = '1.6.0'}
+local Mailer = {VERSION = '1.6.1'}
 ns.Mailer = Mailer
 _G.NgcFarmMailer = Mailer
 
@@ -2294,7 +2294,7 @@ end
 ---------------------------------------------------------------------------------------------
 -- The window per character (1.4.0): open / closed, position and lock, in
 -- NgcFarmDB.modules.mailer.windows[characterKey] = {open, x, y, locked, lastCollect}.
--- Only a close you chose (x, Escape, the NgcFarm tab) is remembered as closed; the mailbox closing,
+-- Only the x and the NgcFarm tab are remembered as closed; Escape (1.6.1), the mailbox closing,
 -- logging out or /reload only hide it. The frame needs the mailbox, so it comes back when a mailbox
 -- opens. x, y: its top-left corner in UIParent units; none = beside the mail window (default).
 ---------------------------------------------------------------------------------------------
@@ -2348,6 +2348,7 @@ function Mailer.SavePosition()
 end
 -- Escape closes the Mailer frame first (a second Escape closes the mailbox). Out of combat only:
 -- keyboard propagation cannot be changed in combat, so there Escape works as before.
+-- Escape is how you leave the mailbox, so it never saves "closed": the window is back next time.
 local function inCombat() return InCombatLockdown and InCombatLockdown() and true or false end
 local function propagateKeys(f)
     if f.keysBlocked and not inCombat() then try(f, 'SetPropagateKeyboardInput', true); f.keysBlocked = false end
@@ -2356,7 +2357,7 @@ function Mailer.OnFrameKey(f, key)
     if key ~= 'ESCAPE' or inCombat() then return false end
     try(f, 'SetPropagateKeyboardInput', false)          -- this Escape stops here
     f.keysBlocked = true
-    Mailer.HideFrame('user')
+    Mailer.HideFrame('escape')
     if not after(0, function() propagateKeys(f) end) then propagateKeys(f) end
     return true
 end
@@ -2753,12 +2754,12 @@ function Mailer.ShowFrame(reason)
     if Mailer.tab then try(Mailer.tab, 'SetChecked', true) end
     Mailer.RefreshFrame()
 end
--- reason 'system': hidden without it being the player's choice (nothing saved); default: the
--- player closed it (x, Escape, the NgcFarm tab), remembered as closed for this character.
+-- reason 'escape' / 'system': only hidden for this visit (nothing saved); default: the player
+-- closed it (x, the NgcFarm tab), remembered as closed for this character.
 function Mailer.HideFrame(reason)
     Mailer.CloseMenu()
     if Mailer.frame then Mailer.frame:Hide() end
-    if reason ~= 'system' then Mailer.WinState().open = false end
+    if reason ~= 'system' and reason ~= 'escape' then Mailer.WinState().open = false end
     if Mailer.tab then try(Mailer.tab, 'SetChecked', false) end
     Mailer.WindowClosed()
 end
