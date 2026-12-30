@@ -4,7 +4,11 @@ local noop = function() end
 local F = {}
 local FM = {__index = function(_, k) return F[k] or (type(k) == 'string' and k:match('^%u') and noop) or nil end}
 function F:SetScript(k, v) self.scripts[k] = v end
-function F:RegisterEvent(e) self.events[e] = true end
+local shiftFrame
+function F:RegisterEvent(e)
+    self.events[e] = true
+    if e == 'MODIFIER_STATE_CHANGED' then shiftFrame = self end
+end
 function F:SetSize(w, h) self.w, self.h = w, h end
 function F:SetWidth(w) self.w = w end
 function F:GetWidth() return self.w end
@@ -36,6 +40,8 @@ function CreateFrame(kind, name, parent)
     return f
 end
 GameTooltip = CreateFrame('GameTooltip')
+function GameTooltip:SetOwner(owner) self.owner, self.lines = owner, {} end
+function GameTooltip:IsOwned(owner) return self.owner == owner end
 UIParent = CreateFrame('Frame', 'UIParent'); UIParent.right = 1920
 NUM_BAG_SLOTS = 4
 ATTACHMENTS_MAX_SEND = 12
@@ -775,7 +781,7 @@ check('Total: AH and Vendor sums (unit price x count, many stacks), missing AH n
     f.totalHit.scripts.OnEnter(f.totalHit)
     local tip = table.concat(GameTooltip.lines, '\n')
     -- 1.5: sums and missing prices at once; sources under Shift.
-    assert(tip:find('without AH price', 1, true) and tip:find('Gold: 12345c', 1, true) and tip:find('Shift: details', 1, true), tip)
+    assert(tip:find('without AH price', 1, true) and tip:find('Gold: 12345c', 1, true) and tip:find('Hold Shift for details', 1, true), tip)
     assert(not tip:find('Auctionator', 1, true), tip)
     IsShiftKeyDown = function() return true end
     GameTooltip.lines = {}
@@ -783,8 +789,25 @@ check('Total: AH and Vendor sums (unit price x count, many stacks), missing AH n
     IsShiftKeyDown = nil
     tip = table.concat(GameTooltip.lines, '\n')
     assert(tip:find('without AH price', 1, true) and tip:find('Auctionator', 1, true), tip)
-    assert(tip:find('Gold: 12345c', 1, true) and tip:find('not part of AH or Vendor', 1, true) and not tip:find('Shift: details', 1, true), tip)
+    assert(tip:find('Gold: 12345c', 1, true) and tip:find('not part of AH or Vendor', 1, true) and not tip:find('Hold Shift for details', 1, true), tip)
+    f.totalHit.scripts.OnLeave(f.totalHit)
+    assert(not M.tipAgain)
+    SendMailMoney.copper = 789
+    IsShiftKeyDown = function() return true end
+    f.totalHit.scripts.OnEnter(f.totalHit)
+    IsShiftKeyDown = nil
+    shiftFrame.scripts.OnEvent(shiftFrame, 'MODIFIER_STATE_CHANGED', 'LSHIFT', 0)
+    tip = table.concat(GameTooltip.lines, '\n')
+    assert(tip:find('Hold Shift for details', 1, true) and tip:find('Gold: 789c', 1, true), tip)
+    f.totalHit.scripts.OnHide(f.totalHit)
+    assert(not M.tipAgain)
     SendMailMoney.copper = 0
+    local saved = GetSendMailItem
+    GetSendMailItem = function(i) if i == 1 then return 'occupied' end end
+    M.TotalTooltip(f.totalHit, {sums = {items = 1, units = 420, stacks = 21, ahMissing = 1, vendorMissing = 1}}, 0)
+    GetSendMailItem = saved
+    tip = table.concat(GameTooltip.lines, '\n')
+    assert(tip:find('1 item type, 420 units, 21 stacks', 1, true) and tip:find('Free attachment slots: 11', 1, true), tip)
     -- layout: one line beside "Sort: value" when it fits; a narrow window or wider text: more lines, never over Sort
     market[765], market[3371] = 20, 3                              -- everything priced: short text
     NgcFarm.Prices.Vendor = function() return 5 end

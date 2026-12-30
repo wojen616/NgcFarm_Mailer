@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## Title: NgcFarm Mailer
 ## Notes: NgcFarm module: fills mail with your farmed items for your banker and alts (recipient profiles, send rules) and collects mail. Finances moved to NgcFarm Finances.
-## Version: 1.6.1
+## Version: 1.6.2
 ## Dependencies: NgcFarm
 ## IconTexture: Interface\AddOns\NgcFarm_Mailer\Media\mailer
 ## X-NgcFarm-Module: mailer

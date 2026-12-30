@@ -18,7 +18,7 @@ local _, ns = ...
 --  * values per item (NgcFarm prices), a history of what went to the recipients
 --  * Finances moved to the NgcFinances module (1.0.0): Mailer records no money. The Finances button
 --    (frame and page) opens NgcFinances when it is installed; without it the button is hidden.
-local Mailer = {VERSION = '1.6.1'}
+local Mailer = {VERSION = '1.6.2'}
 ns.Mailer = Mailer
 _G.NgcFarmMailer = Mailer
 
@@ -44,14 +44,23 @@ local function theme() return ui().THEME or DEFAULT_THEME end
 local function gold() return ui().GOLD or theme().accent or DEFAULT_THEME.accent end
 local function trim(s) return type(s) == 'string' and (s:gsub('^%s+', ''):gsub('%s+$', '')) or '' end
 local function plural(n, word) return ('%d %s%s'):format(n, word, n == 1 and '' or 's') end
--- 1.5: details under Shift. A tooltip with hidden details ends with a grey "Shift: details" line
+-- 1.5: details under Shift. A tooltip with hidden details ends with a grey "Hold Shift for details" line
 -- and is drawn again when Shift is pressed or released while it is open.
-local SHIFT_HINT = 'Shift: details'
+local SHIFT_HINT = 'Hold Shift for details'
 local function shiftDown() return type(IsShiftKeyDown) == 'function' and IsShiftKeyDown() and true or false end
 Mailer.ShiftDown = shiftDown
-function Mailer.ShiftHint(owner, again)
-    if GameTooltip then GameTooltip:AddLine(SHIFT_HINT, .58, .58, .6) end
-    Mailer.tipAgain = {owner, again}
+-- Remember the live renderer even when the pointer first enters with Shift held.
+function Mailer.DetailHover(owner, render)
+    local function clear(self)
+        if Mailer.tipAgain and Mailer.tipAgain[1] == self then Mailer.tipAgain = nil end
+        if GameTooltip and try(GameTooltip, 'IsOwned', self) then GameTooltip:Hide() end
+    end
+    owner:SetScript('OnEnter', function(self)
+        Mailer.tipAgain = {self, render}
+        render(self)
+    end)
+    owner:SetScript('OnLeave', clear)
+    owner:SetScript('OnHide', clear)
 end
 do
     local f = CreateFrame('Frame')
@@ -59,7 +68,7 @@ do
     f:SetScript('OnEvent', function(_, _, key)
         if type(key) == 'string' and not key:find('SHIFT') then return end
         local t = Mailer.tipAgain
-        if t and GameTooltip and type(GameTooltip.IsOwned) == 'function' and GameTooltip:IsOwned(t[1]) then t[2]() end
+        if t and GameTooltip and type(GameTooltip.IsOwned) == 'function' and GameTooltip:IsOwned(t[1]) then t[2](t[1]) end
     end)
 end
 -- Short money for list rows: "12g 34s", "5s 20c", "80c".
@@ -1215,28 +1224,38 @@ end
 -- step carries the run's token: a step of an older run (or for another profile) does nothing.
 local fillToken = 0
 local function setFill(s) fill = s; Mailer._fill = s end
-function Mailer.Fill()
-    if fill then return false, 'Fill Mail is still attaching items.' end
-    if collecting() then return false, 'Collecting mail is still running.' end
+function Mailer.CheckFillProfile()
+    if fill then return nil, 'Fill Mail is still attaching items.' end
+    if collecting() then return nil, 'Collecting mail is still running.' end
     local p = Mailer.ActiveProfile()
     local ok, why = Mailer.CanMail(p)
-    if not ok then return false, why end
-    if p.mode == 'selected' and next(p.selected) == nil then return false, SELECT_HINT end
+    if not ok then return nil, why end
+    if p.mode == 'selected' and next(p.selected) == nil then return nil, SELECT_HINT end
+    if not Mailer.mailboxOpen then return nil, 'Open a mailbox first.' end
+    if cursorBusy() then return nil, 'Put down the item on your cursor first.' end
+    return p
+end
+function Mailer.DraftBlock(recipient)
+    local box = SendMailNameEditBox
+    local to = trim(box and box:GetText())
+    if to ~= '' and not Mailer.SameCharacter(to, recipient) then
+        return ('This mail is for %s, not %s. Send it or clear the recipient first.'):format(to, recipient)
+    end
+    if draftCOD() then return 'This mail has COD set. Send it or clear COD first.' end
+    if draftMoney() > 0 then return 'This mail has gold in it. Send it or clear the gold first.' end
+end
+function Mailer.Fill()
+    local p, why = Mailer.CheckFillProfile()
+    if not p then return false, why end
     local recipient = Mailer.Address(p)
-    if not Mailer.mailboxOpen then return false, 'Open a mailbox first.' end
-    if cursorBusy() then return false, 'Put down the item on your cursor first.' end
     if not (SendMailFrame and try(SendMailFrame, 'IsShown')) then
         if type(MailFrameTab_OnClick) == 'function' then MailFrameTab_OnClick(nil, 2)
         elseif MailFrameTab2 then try(MailFrameTab2, 'Click') end
     end
+    local blocked = Mailer.DraftBlock(recipient)
+    if blocked then return false, blocked end
     local box = SendMailNameEditBox
-    local to = trim(box and box:GetText())
-    if to ~= '' and not Mailer.SameCharacter(to, recipient) then
-        return false, ('This mail is for %s, not %s. Send it or clear the recipient first.'):format(to, recipient)
-    end
-    if draftCOD() then return false, 'This mail has COD set. Send it or clear COD first.' end
-    if draftMoney() > 0 then return false, 'This mail has gold in it. Send it or clear the gold first.' end
-    if to == '' and box then box:SetText(recipient) end
+    if box and trim(box:GetText()) == '' then box:SetText(recipient) end
     local free = freeAttachCount()
     if free == 0 then return true, 'The mail is full.' .. valueText() .. ' Send it, then press Fill Mail again.', 0 end
     local _, stacks = Mailer.Scan(p.id)
@@ -1268,14 +1287,10 @@ function Mailer.FillPackage(toId)
         elseif MailFrameTab2 then try(MailFrameTab2, 'Click') end
     end
     local recipient = pkg.address
+    local blocked = Mailer.DraftBlock(recipient)
+    if blocked then return false, blocked end
     local box = SendMailNameEditBox
-    local to = trim(box and box:GetText())
-    if to ~= '' and not Mailer.SameCharacter(to, recipient) then
-        return false, ('This mail is for %s, not %s. Send it or clear the recipient first.'):format(to, recipient)
-    end
-    if draftCOD() then return false, 'This mail has COD set. Send it or clear COD first.' end
-    if draftMoney() > 0 then return false, 'This mail has gold in it. Send it or clear the gold first.' end
-    if to == '' and box then box:SetText(recipient) end
+    if box and trim(box:GetText()) == '' then box:SetText(recipient) end
     local free = freeAttachCount()
     if free == 0 then return true, 'The mail is full.' .. valueText() .. ' Send it, then prepare the next one.', 0 end
     if #pkg.stacks == 0 then return true, 'Nothing to attach.', 0 end
@@ -1922,16 +1937,22 @@ function Mailer.TotalTooltip(owner, info, goldCopper)
     if not s or s.items == 0 then
         GameTooltip:AddLine('No items to mail.', 1, 1, 1, true)
     else
-        GameTooltip:AddLine(('%s, %s (what Fill Mail attaches)'):format(plural(s.items, 'item'), plural(s.stacks, 'stack')), 1, 1, 1, true)
+        GameTooltip:AddLine(('Eligible: %s, %s, %s'):format(plural(s.items, 'item type'), plural(s.units, 'unit'), plural(s.stacks, 'stack')), 1, 1, 1, true)
+        if Mailer.mailboxOpen then
+            local fits = math.min(s.stacks, freeAttachCount())
+            if fits < s.stacks then
+                GameTooltip:AddLine(('Free attachment slots: %d. Values cover all eligible stacks.'):format(fits), 1, .77, .44, true)
+            end
+        end
         GameTooltip:AddLine('AH: ' .. (s.ahMissing >= s.items and 'no price' or money(s.ah)), 1, .82, 0)
-        if s.ahMissing > 0 then GameTooltip:AddLine(('%s without AH price: not counted.'):format(plural(s.ahMissing, 'item')), 1, .5, .3, true) end
+        if s.ahMissing > 0 then GameTooltip:AddLine(('%s without AH price: not counted.'):format(plural(s.ahMissing, 'item type')), 1, .5, .3, true) end
         GameTooltip:AddLine('Vendor: ' .. (s.vendorMissing >= s.items and 'no price' or money(s.vendor)), 1, .82, 0)
-        if s.vendorMissing > 0 then GameTooltip:AddLine(('%s without vendor price: not counted.'):format(plural(s.vendorMissing, 'item')), 1, .5, .3, true) end
+        if s.vendorMissing > 0 then GameTooltip:AddLine(('%s without vendor price: not counted.'):format(plural(s.vendorMissing, 'item type')), 1, .5, .3, true) end
     end
     if gold then GameTooltip:AddLine('Gold: ' .. money(goldCopper), 1, .82, 0) end
     if more then
         if s and s.items > 0 then
-            GameTooltip:AddLine(plural(s.units, 'unit') .. '; unit price x count.', .7, .7, .7, true)
+            GameTooltip:AddLine('Value = unit price × quantity.', .7, .7, .7, true)
             local src = Mailer.AHSourceName()
             GameTooltip:AddLine('AH: ' .. (src or 'NgcFarm price data not available') .. (#s.ahSources > 0 and (' (' .. table.concat(s.ahSources, ', ') .. ')') or '')
                 .. ', before the AH cut.', .7, .7, .7, true)
@@ -1939,7 +1960,7 @@ function Mailer.TotalTooltip(owner, info, goldCopper)
         end
         if gold then GameTooltip:AddLine('Gold: money on the letter, not part of AH or Vendor.', .7, .7, .7, true) end
     elseif (s and s.items > 0) or gold then
-        Mailer.ShiftHint(owner, function() Mailer.TotalTooltip(owner, info, goldCopper) end)
+        GameTooltip:AddLine(SHIFT_HINT, .7, .7, .72)
     end
     GameTooltip:Show()
 end
@@ -2031,7 +2052,7 @@ function Mailer.CollectTip(self, mode)
         for _, l in ipairs(notes) do GameTooltip:AddLine(l, .58, .58, .6, true) end
         GameTooltip:AddLine('COD mail is never paid; no mail is deleted.', .58, .58, .6, true)
     else
-        Mailer.ShiftHint(self, function() Mailer.CollectTip(self, mode) end)
+        GameTooltip:AddLine(SHIFT_HINT, .7, .7, .72)
     end
     GameTooltip:Show()
 end
@@ -2362,7 +2383,7 @@ function Mailer.OnFrameKey(f, key)
     return true
 end
 
-local FILL_TIP = 'Prepare mail for the selected recipient.'
+local FILL_TIP = 'Fills free attachment slots for the selected recipient. You press Send.'
 local IGNORED_TIP = 'Items ignored for this recipient.'
 local SELECTED_TIP = 'Only these items go to this recipient.'
 function Mailer.MailboxFrame()
@@ -2472,16 +2493,14 @@ function Mailer.MailboxFrame()
     end
     f.totalHit = CreateFrame('Frame', nil, b)                  -- hover: what the sums contain
     try(f.totalHit, 'EnableMouse', true)
-    f.totalHit:SetScript('OnEnter', function(self) Mailer.TotalTooltip(self, f.totalInfo, Mailer.DraftGold()) end)
-    f.totalHit:SetScript('OnLeave', hideTip)
+    Mailer.DetailHover(f.totalHit, function(self) Mailer.TotalTooltip(self, f.totalInfo, Mailer.DraftGold()) end)
     f.sort = textButton(b, 90, function() Mailer.ToggleSort() end)
     f.sep = b:CreateTexture(nil, 'ARTWORK'); try(f.sep, 'SetColorTexture', T.line[1], T.line[2], T.line[3], 1)
     f.collectAll = button(b, 'Collect All', 0, 0, 90, function() Mailer.CollectAllClicked(); Mailer.RefreshFrame() end)
     f.collectAlts = button(b, 'Collect from Alts', 0, 0, 122, function() Mailer.CollectAltsClicked(); Mailer.RefreshFrame() end)
     f.take = f.collectAll                                        -- 1.3 name
-    f.collectAll:SetScript('OnEnter', function(self) Mailer.CollectTip(self, 'all') end)
-    f.collectAlts:SetScript('OnEnter', function(self) Mailer.CollectTip(self, 'alts') end)
-    f.collectAll:SetScript('OnLeave', hideTip); f.collectAlts:SetScript('OnLeave', hideTip)
+    Mailer.DetailHover(f.collectAll, function(self) Mailer.CollectTip(self, 'all') end)
+    Mailer.DetailHover(f.collectAlts, function(self) Mailer.CollectTip(self, 'alts') end)
     f.gold = goldToggle(b, 0, 0)
     f.goldLabel = label(b, 'Gold only', 0, 0, 64, 12); try(f.goldLabel, 'SetWordWrap', false)
     try(f.goldLabel, 'SetJustifyV', 'MIDDLE')
@@ -2496,8 +2515,12 @@ function Mailer.MailboxFrame()
         if not GameTooltip then return end
         GameTooltip:SetOwner(self, 'ANCHOR_RIGHT'); GameTooltip:SetText('Fill Mail')
         GameTooltip:AddLine(FILL_TIP, 1, 1, 1, true)
-        local ok, why = Mailer.CanMail(Mailer.ActiveProfile())
-        if not ok then GameTooltip:AddLine(why, 1, .35, .35, true) end
+        local profile, why = Mailer.CheckFillProfile()
+        if profile then
+            why = Mailer.DraftBlock(Mailer.Address(profile))
+            if not why and freeAttachCount() == 0 then why = 'This letter is full.' end
+        end
+        if why then GameTooltip:AddLine(why, 1, .35, .35, true) end
         GameTooltip:Show()
     end)
     f.fill:SetScript('OnLeave', hideTip)
@@ -3026,8 +3049,7 @@ function Mailer.Build(page, api)
     page.itemsTotalHit = CreateFrame('Frame', nil, items)
     try(page.itemsTotalHit, 'EnableMouse', true)
     page.itemsTotalHit:SetPoint('TOPLEFT', 20, -(38 + ROW * 16)); page.itemsTotalHit:SetSize(480, 18)
-    page.itemsTotalHit:SetScript('OnEnter', function(self) Mailer.TotalTooltip(self, page.itemsInfo, Mailer.DraftGold()) end)
-    page.itemsTotalHit:SetScript('OnLeave', hideTip)
+    Mailer.DetailHover(page.itemsTotalHit, function(self) Mailer.TotalTooltip(self, page.itemsInfo, Mailer.DraftGold()) end)
     place(page.itemsSort, 'TOPLEFT', 538, -(40 + ROW * 16))
     items:Hide()
 

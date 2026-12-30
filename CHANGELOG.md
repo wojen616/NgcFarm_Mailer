@@ -1,5 +1,8 @@
 # NgcFarm Mailer changelog
 
+## 1.6.2 — Tooltips (2026-12-30)
+- Total distinguishes item types, units, stacks and available attachment slots. Shift refreshes current amounts. Fill Mail explains draft restrictions before a click.
+
 ## 1.6.1 — Escape no longer keeps the window closed (2026-12-27)
 - Leaving the mailbox with Escape was saved as closing the Mailer window, so it did not come back at
   the next mailbox. Escape now only hides it for this visit; the x and the NgcFarm tab still close
